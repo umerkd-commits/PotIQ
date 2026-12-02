@@ -21,7 +21,9 @@ void main() {
     expect(find.text('Start match'), findsOneWidget);
 
     await _openTab(tester, 'Play');
-    expect(find.text('Only Standard Snooker singles can be scored. The other modes are listed so you can see what is coming.'), findsOneWidget);
+    expect(find.text('Standard Snooker, Doubles V1, and Doubles V2 can be scored. The other modes are listed so you can see what is coming.'), findsOneWidget);
+    expect(find.text('Doubles Snooker V1'), findsOneWidget);
+    expect(find.text('Doubles Snooker V2'), findsOneWidget);
     expect(find.text('American Pool'), findsOneWidget);
 
     await _openTab(tester, 'Rankings');

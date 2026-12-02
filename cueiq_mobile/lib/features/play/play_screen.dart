@@ -2,6 +2,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/potiq_colors.dart';
 import '../authentication/auth_repository.dart';
+import '../doubles/data/doubles_records.dart';
+import '../doubles/data/doubles_repository.dart';
+import '../doubles/domain/doubles_state.dart';
+import '../doubles/presentation/doubles_history_screen.dart';
+import '../doubles/presentation/live_doubles_screen.dart';
+import '../doubles/presentation/new_doubles_screen.dart';
 import '../snooker/data/match_records.dart';
 import '../snooker/data/match_repository.dart';
 import '../snooker/presentation/live_match_screen.dart';
@@ -13,13 +19,17 @@ class PlayScreen extends StatelessWidget {
     required this.account,
     required this.matches,
     required this.playedModes,
+    required this.doubles,
   });
 
   final PlayerAccount account;
   final MatchRepository matches;
   final List<String> playedModes;
+  final DoublesRepository doubles;
 
   static const startSnookerKey = Key('play-start-snooker');
+  static const startDoublesV1Key = Key('play-start-doubles-v1');
+  static const startDoublesV2Key = Key('play-start-doubles-v2');
 
   @override
   Widget build(BuildContext context) {
@@ -31,7 +41,7 @@ class PlayScreen extends StatelessWidget {
           Text('Start a match', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
           const Text(
-            'Only Standard Snooker singles can be scored. The other modes are listed so you can see what is coming.',
+            'Standard Snooker, Doubles V1, and Doubles V2 can be scored. The other modes are listed so you can see what is coming.',
           ),
           const SizedBox(height: 16),
           Text('Snooker', style: Theme.of(context).textTheme.titleMedium),
@@ -42,6 +52,22 @@ class PlayScreen extends StatelessWidget {
             available: true,
             onStart: () => _startSnooker(context),
             startKey: startSnookerKey,
+          ),
+          _ModeTile(
+            title: 'Doubles Snooker V1',
+            detail: 'Teams of two. Visits go A1, B1, A2, B2. Best of 1 to 13.',
+            available: true,
+            onStart: () => _startDoubles(context, DoublesMode.v1),
+            startKey: startDoublesV1Key,
+            onHistory: () => _openHistory(context, DoublesMode.v1),
+          ),
+          _ModeTile(
+            title: 'Doubles Snooker V2',
+            detail: 'Teams of two. Teammates alternate after every pot. Best of 1 to 13.',
+            available: true,
+            onStart: () => _startDoubles(context, DoublesMode.v2),
+            startKey: startDoublesV2Key,
+            onHistory: () => _openHistory(context, DoublesMode.v2),
           ),
           for (final mode in _laterSnooker)
             _ModeTile(title: mode, detail: 'Not available yet.', available: false),
@@ -65,10 +91,51 @@ class PlayScreen extends StatelessWidget {
               _ModeTile(
                 title: mode,
                 detail: 'From your saved matches.',
-                available: mode == 'Standard Snooker',
-                onStart: mode == 'Standard Snooker' ? () => _startSnooker(context) : null,
+                available: mode == 'Standard Snooker' || mode.startsWith('Doubles'),
+                onStart: () => _startRecent(context, mode),
               ),
         ],
+      ),
+    );
+  }
+
+  Future<void> _startRecent(BuildContext context, String mode) async {
+    if (mode == 'Doubles Snooker V1') {
+      await _startDoubles(context, DoublesMode.v1);
+      return;
+    }
+    if (mode == 'Doubles Snooker V2') {
+      await _startDoubles(context, DoublesMode.v2);
+      return;
+    }
+    await _startSnooker(context);
+  }
+
+  Future<void> _startDoubles(BuildContext context, DoublesMode mode) async {
+    final match = await Navigator.of(context).push<DoublesMatchRecord>(
+      MaterialPageRoute(
+        builder: (_) => NewDoublesScreen(
+          account: account,
+          mode: mode,
+          doubles: doubles,
+          profiles: matches,
+        ),
+      ),
+    );
+    if (match == null || !context.mounted) {
+      return;
+    }
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => LiveDoublesScreen(match: match, repository: doubles),
+      ),
+    );
+  }
+
+  void _openHistory(BuildContext context, DoublesMode mode) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => DoublesHistoryScreen(account: account, mode: mode, repository: doubles),
       ),
     );
   }
@@ -91,8 +158,6 @@ class PlayScreen extends StatelessWidget {
 }
 
 const _laterSnooker = [
-  'Doubles Snooker V1',
-  'Doubles Snooker V2',
   'Century',
   'Team Century',
   'Points',
@@ -107,6 +172,7 @@ class _ModeTile extends StatelessWidget {
     required this.available,
     this.onStart,
     this.startKey,
+    this.onHistory,
   });
 
   final String title;
@@ -114,6 +180,7 @@ class _ModeTile extends StatelessWidget {
   final bool available;
   final VoidCallback? onStart;
   final Key? startKey;
+  final VoidCallback? onHistory;
 
   @override
   Widget build(BuildContext context) {
@@ -122,7 +189,14 @@ class _ModeTile extends StatelessWidget {
         title: Text(title),
         subtitle: Text(detail),
         trailing: available
-            ? TextButton(key: startKey, onPressed: onStart, child: const Text('Start'))
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (onHistory != null)
+                    TextButton(onPressed: onHistory, child: const Text('History')),
+                  TextButton(key: startKey, onPressed: onStart, child: const Text('Start')),
+                ],
+              )
             : const Text('Later', style: TextStyle(color: PotiqColors.textDisabled)),
       ),
     );

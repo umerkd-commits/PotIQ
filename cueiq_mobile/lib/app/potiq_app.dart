@@ -5,6 +5,7 @@ import '../features/authentication/auth_repository.dart';
 import '../features/authentication/presentation/setup_required_screen.dart';
 import '../features/authentication/presentation/sign_in_screen.dart';
 import '../features/shell/player_shell.dart';
+import '../features/doubles/data/doubles_repository.dart';
 import '../features/snooker/data/match_repository.dart';
 import '../features/snooker/data/memory_match_repository.dart';
 
@@ -13,11 +14,13 @@ class PotiqApp extends StatelessWidget {
     super.key,
     required this.authRepository,
     this.matchRepository,
+    this.doublesRepository,
     this.startupMessage,
   });
 
   final AuthRepository? authRepository;
   final MatchRepository? matchRepository;
+  final DoublesRepository? doublesRepository;
   final String? startupMessage;
 
   @override
@@ -35,16 +38,18 @@ class PotiqApp extends StatelessWidget {
           : _SessionHost(
               repository: repository,
               matches: matchRepository ?? MemoryMatchRepository(),
+              doubles: doublesRepository ?? MemoryDoublesRepository(),
             ),
     );
   }
 }
 
 class _SessionHost extends StatelessWidget {
-  const _SessionHost({required this.repository, required this.matches});
+  const _SessionHost({required this.repository, required this.matches, required this.doubles});
 
   final AuthRepository repository;
   final MatchRepository matches;
+  final DoublesRepository doubles;
 
   @override
   Widget build(BuildContext context) {
@@ -64,6 +69,7 @@ class _SessionHost extends StatelessWidget {
           account: account,
           repository: repository,
           matches: matches,
+          doubles: doubles,
         );
       },
     );

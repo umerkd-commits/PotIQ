@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../authentication/auth_repository.dart';
+import '../doubles/data/doubles_repository.dart';
+import '../doubles/domain/doubles_state.dart';
 import '../friends/friends_screen.dart';
 import '../home/home_screen.dart';
 import '../play/play_screen.dart';
@@ -15,11 +17,13 @@ class PlayerShell extends StatefulWidget {
     required this.account,
     required this.repository,
     required this.matches,
+    required this.doubles,
   });
 
   final PlayerAccount account;
   final AuthRepository repository;
   final MatchRepository matches;
+  final DoublesRepository doubles;
 
   @override
   State<PlayerShell> createState() => _PlayerShellState();
@@ -44,10 +48,12 @@ class _PlayerShellState extends State<PlayerShell> {
   Future<void> _loadModes() async {
     try {
       final matches = await widget.matches.listMatches(widget.account.id);
+      final v1 = await widget.doubles.listMatches(widget.account.id, DoublesMode.v1);
+      final v2 = await widget.doubles.listMatches(widget.account.id, DoublesMode.v2);
       if (!mounted) {
         return;
       }
-      setState(() => _playedModes = _modesFrom(matches));
+      setState(() => _playedModes = _modesFrom(matches, v1.isNotEmpty, v2.isNotEmpty));
     } catch (_) {
       if (mounted) {
         setState(() => _playedModes = const []);
@@ -55,11 +61,12 @@ class _PlayerShellState extends State<PlayerShell> {
     }
   }
 
-  List<String> _modesFrom(List<SnookerMatch> matches) {
-    if (matches.isEmpty) {
-      return const [];
-    }
-    return const ['Standard Snooker'];
+  List<String> _modesFrom(List<SnookerMatch> matches, bool doublesV1, bool doublesV2) {
+    return [
+      if (matches.isNotEmpty) 'Standard Snooker',
+      if (doublesV1) 'Doubles Snooker V1',
+      if (doublesV2) 'Doubles Snooker V2',
+    ];
   }
 
   @override
@@ -74,6 +81,7 @@ class _PlayerShellState extends State<PlayerShell> {
         account: widget.account,
         matches: widget.matches,
         playedModes: _playedModes,
+        doubles: widget.doubles,
       ),
       const RankingsScreen(),
       const FriendsScreen(),
