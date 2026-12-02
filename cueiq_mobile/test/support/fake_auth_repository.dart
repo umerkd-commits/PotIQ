@@ -7,6 +7,24 @@ class FakeAuthRepository implements AuthRepository {
 
   PlayerAccount? _account;
   final _changes = StreamController<PlayerAccount?>.broadcast();
+  final _notices = StreamController<String>.broadcast();
+  String? _pendingNotice;
+
+  @override
+  Stream<String> get authNotices async* {
+    final pending = _pendingNotice;
+    if (pending != null) {
+      yield pending;
+    }
+    yield* _notices.stream;
+  }
+
+  void addAuthNotice(String message) {
+    _pendingNotice = message;
+    if (!_notices.isClosed) {
+      _notices.add(message);
+    }
+  }
 
   @override
   PlayerAccount? get currentAccount => _account;

@@ -59,4 +59,7 @@ abstract class AuthRepository {
   });
 
   Future<void> signOut();
+
+  /// Messages from an email confirmation link, including expired or invalid links.
+  Stream<String> get authNotices;
 }

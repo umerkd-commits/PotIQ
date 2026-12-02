@@ -3,13 +3,17 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'app/potiq_app.dart';
 import 'core/config/supabase_config.dart';
+import 'features/authentication/auth_callback.dart';
 import 'features/authentication/auth_repository.dart';
 import 'features/authentication/supabase_auth_repository.dart';
+import 'features/snooker/data/match_repository.dart';
+import 'features/snooker/data/supabase_match_repository.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final config = SupabaseConfig.fromEnvironment();
   AuthRepository? repository;
+  MatchRepository? matches;
   String? startupMessage = config.configurationError;
 
   if (config.isConfigured) {
@@ -17,8 +21,12 @@ Future<void> main() async {
       final supabase = await Supabase.initialize(
         url: config.url,
         publishableKey: config.anonKey,
+        authOptions: const FlutterAuthClientOptions(
+          detectSessionInUriPredicate: isPotiqAuthCallback,
+        ),
       );
       repository = SupabaseAuthRepository(supabase.client);
+      matches = SupabaseMatchRepository(supabase.client);
       startupMessage = null;
     } catch (_) {
       repository = null;
@@ -28,6 +36,10 @@ Future<void> main() async {
   }
 
   runApp(
-    PotiqApp(authRepository: repository, startupMessage: startupMessage),
+    PotiqApp(
+      authRepository: repository,
+      matchRepository: matches,
+      startupMessage: startupMessage,
+    ),
   );
 }

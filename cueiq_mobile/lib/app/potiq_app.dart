@@ -5,15 +5,19 @@ import '../features/authentication/auth_repository.dart';
 import '../features/authentication/presentation/setup_required_screen.dart';
 import '../features/authentication/presentation/sign_in_screen.dart';
 import '../features/shell/player_shell.dart';
+import '../features/snooker/data/match_repository.dart';
+import '../features/snooker/data/memory_match_repository.dart';
 
 class PotiqApp extends StatelessWidget {
   const PotiqApp({
     super.key,
     required this.authRepository,
+    this.matchRepository,
     this.startupMessage,
   });
 
   final AuthRepository? authRepository;
+  final MatchRepository? matchRepository;
   final String? startupMessage;
 
   @override
@@ -28,15 +32,19 @@ class PotiqApp extends StatelessWidget {
                   startupMessage ??
                   'Supabase is not configured for this build.',
             )
-          : _SessionHost(repository: repository),
+          : _SessionHost(
+              repository: repository,
+              matches: matchRepository ?? MemoryMatchRepository(),
+            ),
     );
   }
 }
 
 class _SessionHost extends StatelessWidget {
-  const _SessionHost({required this.repository});
+  const _SessionHost({required this.repository, required this.matches});
 
   final AuthRepository repository;
+  final MatchRepository matches;
 
   @override
   Widget build(BuildContext context) {
@@ -55,6 +63,7 @@ class _SessionHost extends StatelessWidget {
           key: ValueKey(account.id),
           account: account,
           repository: repository,
+          matches: matches,
         );
       },
     );

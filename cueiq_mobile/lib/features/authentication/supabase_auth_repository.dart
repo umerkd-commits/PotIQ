@@ -1,20 +1,57 @@
+import 'dart:async';
+
+import 'package:app_links/app_links.dart';
+import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'auth_callback.dart';
 import 'auth_repository.dart';
 
 class SupabaseAuthRepository implements AuthRepository {
-  SupabaseAuthRepository(this._client);
+  SupabaseAuthRepository(this._client) {
+    _client.auth.onAuthStateChange.listen(
+      (_) {},
+      onError: (Object error) {
+        if (error is AuthException) {
+          _publishNotice(confirmationLinkMessage(error));
+        }
+      },
+    );
+    if (!kIsWeb) {
+      final links = AppLinks();
+      links.stringLinkStream.listen(
+        _completeCallback,
+        onError: (_) {},
+      );
+      links.getInitialLinkString().then((link) {
+        if (link != null) {
+          _completeCallback(link);
+        }
+      });
+    }
+  }
 
   final SupabaseClient _client;
+  final _notices = StreamController<String>.broadcast();
+  String? _pendingNotice;
 
   @override
   PlayerAccount? get currentAccount => _accountFromUser(_client.auth.currentUser);
 
   @override
   Stream<PlayerAccount?> get accountChanges {
-    return _client.auth.onAuthStateChange.map(
-      (state) => _accountFromUser(state.session?.user),
-    );
+    return _client.auth.onAuthStateChange
+        .map((state) => _accountFromUser(state.session?.user))
+        .handleError((_) {});
+  }
+
+  @override
+  Stream<String> get authNotices async* {
+    final pending = _pendingNotice;
+    if (pending != null) {
+      yield pending;
+    }
+    yield* _notices.stream;
   }
 
   @override
@@ -42,6 +79,7 @@ class SupabaseAuthRepository implements AuthRepository {
       final response = await _client.auth.signUp(
         email: email.trim(),
         password: password,
+        emailRedirectTo: authCallbackUrl,
         data: {
           'display_name': displayName.trim(),
           'username': username.trim(),
@@ -83,6 +121,30 @@ class SupabaseAuthRepository implements AuthRepository {
       displayName: displayName.isEmpty ? email : displayName,
       username: username,
     );
+  }
+
+  final _seenCallbackLinks = <String>{};
+
+  Future<void> _completeCallback(String link) async {
+    if (!_seenCallbackLinks.add(link)) {
+      return;
+    }
+    final uri = sessionUriFromAuthCallback(link);
+    if (uri == null) {
+      return;
+    }
+    try {
+      await _client.auth.getSessionFromUrl(uri);
+    } on AuthException catch (error) {
+      _publishNotice(confirmationLinkMessage(error));
+    }
+  }
+
+  void _publishNotice(String message) {
+    _pendingNotice = message;
+    if (!_notices.isClosed) {
+      _notices.add(message);
+    }
   }
 
   String _text(Object? value) {

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../auth_repository.dart';
@@ -22,11 +24,24 @@ class _SignInScreenState extends State<SignInScreen> {
   final _formKey = GlobalKey<FormState>();
   final _email = TextEditingController();
   final _password = TextEditingController();
+  StreamSubscription<String>? _notices;
   var _submitting = false;
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    _notices = widget.repository.authNotices.listen((message) {
+      if (!mounted) {
+        return;
+      }
+      setState(() => _error = message);
+    });
+  }
+
+  @override
   void dispose() {
+    _notices?.cancel();
     _email.dispose();
     _password.dispose();
     super.dispose();

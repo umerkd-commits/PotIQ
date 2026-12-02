@@ -21,6 +21,21 @@ void main() {
     expect(find.text('Sign in'), findsNothing);
   });
 
+  testWidgets('a failed confirmation link stays on sign in', (tester) async {
+    final auth = FakeAuthRepository();
+    await tester.pumpWidget(PotiqApp(authRepository: auth));
+    await tester.pump();
+
+    auth.addAuthNotice(
+      'This confirmation link has expired. Sign in if you already confirmed it, or register again.',
+    );
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.textContaining('expired'), findsOneWidget);
+    expect(find.text('Sign in'), findsOneWidget);
+  });
+
   testWidgets('empty sign-in shows validation and does not enter home', (
     tester,
   ) async {
@@ -30,7 +45,7 @@ void main() {
     await tester.pump();
 
     expect(find.text('Enter a valid email address.'), findsOneWidget);
-    expect(find.text('No matches yet. Live scoring is not part of this milestone.'), findsNothing);
+    expect(find.text('No snooker matches yet.'), findsNothing);
   });
 
   testWidgets('sign in opens the home dashboard', (tester) async {
@@ -39,14 +54,16 @@ void main() {
 
     expect(find.text('Hello, Alex Player'), findsOneWidget);
     expect(find.text('Snooker'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('American 8-ball'), 200);
     expect(find.text('American 8-ball'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('American 9-ball'), 200);
     expect(find.text('American 9-ball'), findsOneWidget);
     await tester.scrollUntilVisible(
-      find.text('No matches yet. Live scoring is not part of this milestone.'),
+      find.text('No snooker matches yet.'),
       200,
     );
     expect(
-      find.text('No matches yet. Live scoring is not part of this milestone.'),
+      find.text('No snooker matches yet.'),
       findsOneWidget,
     );
   });
