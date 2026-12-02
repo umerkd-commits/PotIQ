@@ -38,6 +38,13 @@ void main() {
 
     await _openTab(tester, 'Home');
     expect(find.text('Start match'), findsOneWidget);
+
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Start match'), findsOneWidget);
+    await _openTab(tester, 'Play');
+    expect(tester.takeException(), isNull);
   });
 }
 
