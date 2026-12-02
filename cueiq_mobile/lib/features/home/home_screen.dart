@@ -5,7 +5,10 @@ import '../authentication/auth_repository.dart';
 import '../snooker/data/match_records.dart';
 import '../snooker/data/match_repository.dart';
 import '../snooker/data/supabase_match_repository.dart';
+import '../snooker/domain/snooker_stats.dart';
 import '../snooker/presentation/live_match_screen.dart';
+import '../snooker/presentation/match_detail_screen.dart';
+import '../snooker/presentation/match_history_screen.dart';
 import '../snooker/presentation/new_match_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -21,6 +24,7 @@ class HomeScreen extends StatefulWidget {
   final String? storageNotice;
 
   static const newMatchKey = Key('new-snooker-match');
+  static const historyKey = Key('open-match-history');
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -37,12 +41,9 @@ class _HomeScreenState extends State<HomeScreen> {
       body: ListView(
         padding: const EdgeInsets.all(24),
         children: [
-          Text('Hello, $name', style: Theme.of(context).textTheme.titleLarge),
+          Text('Hello, $name', style: Theme.of(context).textTheme.headlineMedium),
           const SizedBox(height: 8),
-          Text(
-            'Standard snooker singles is ready to score. Clubs and other formats come later.',
-            style: Theme.of(context).textTheme.bodyMedium,
-          ),
+          const Text('Start a Standard Snooker match, then pick up your recent games.'),
           if (widget.storageNotice != null) ...[
             const SizedBox(height: 12),
             Text(widget.storageNotice!, style: const TextStyle(color: PotiqColors.danger)),
@@ -51,27 +52,12 @@ class _HomeScreenState extends State<HomeScreen> {
           FilledButton(
             key: HomeScreen.newMatchKey,
             onPressed: _startMatch,
-            child: const Text('New snooker match'),
-          ),
-          const SizedBox(height: 24),
-          Text('Cue sports', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 12),
-          const _SportCard(
-            title: 'Snooker',
-            detail: 'Standard singles scoring is available. Other snooker formats come later.',
+            child: const Text('Start match'),
           ),
           const SizedBox(height: 8),
-          const _SportCard(
-            title: 'American 8-ball',
-            detail: 'Separate scoring engine. Not available in this milestone.',
-          ),
-          const SizedBox(height: 8),
-          const _SportCard(
-            title: 'American 9-ball',
-            detail: 'Separate scoring engine. Not available in this milestone.',
-          ),
-          const SizedBox(height: 24),
-          Text('Matches', style: Theme.of(context).textTheme.titleMedium),
+          const Text('This starts Standard Snooker singles.'),
+          const SizedBox(height: 28),
+          Text('Your snooker record', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 12),
           FutureBuilder<List<SnookerMatch>>(
             future: _matches,
@@ -86,30 +72,44 @@ class _HomeScreenState extends State<HomeScreen> {
                 );
               }
               final matches = snapshot.data ?? const <SnookerMatch>[];
-              if (matches.isEmpty) {
-                return const Card(
-                  child: Padding(
-                    padding: EdgeInsets.all(16),
-                    child: Text('No snooker matches yet.'),
-                  ),
-                );
-              }
+              final stats = PlayerStatistics.fromMatches(matches, 'user:${widget.account.id}');
               return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  for (final match in matches.take(5))
-                    Card(
-                      child: ListTile(
-                        title: Text('${match.player(0).displayName} v ${match.player(1).displayName}'),
-                        subtitle: Text(match.state.matchOver ? 'Completed' : 'Live · tap to continue'),
-                        onTap: match.state.matchOver
-                            ? null
-                            : () => Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => LiveMatchScreen(match: match, repository: widget.matches),
-                                ),
-                              ),
+                  _RecordCard(stats: stats),
+                  const SizedBox(height: 24),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text('Recent matches', style: Theme.of(context).textTheme.titleMedium),
                       ),
-                    ),
+                      TextButton(
+                        key: HomeScreen.historyKey,
+                        onPressed: () => _openHistory(),
+                        child: const Text('All matches'),
+                      ),
+                    ],
+                  ),
+                  if (matches.isEmpty)
+                    const Card(
+                      child: Padding(
+                        padding: EdgeInsets.all(16),
+                        child: Text('No snooker matches yet.'),
+                      ),
+                    )
+                  else
+                    for (final match in matches.take(5))
+                      Card(
+                        child: ListTile(
+                          title: Text('${match.player(0).displayName} v ${match.player(1).displayName}'),
+                          subtitle: Text(
+                            match.state.matchOver
+                                ? 'Completed · ${match.state.framesWon[0]}-${match.state.framesWon[1]}'
+                                : 'Live · tap to continue',
+                          ),
+                          onTap: () => _openMatch(match),
+                        ),
+                      ),
                 ],
               );
             },
@@ -126,7 +126,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
     if (!mounted || match == null) {
-      setState(() => _matches = widget.matches.listMatches(widget.account.id));
+      _reload();
       return;
     }
     await Navigator.of(context).push(
@@ -135,29 +135,63 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
     if (mounted) {
-      setState(() => _matches = widget.matches.listMatches(widget.account.id));
+      _reload();
     }
+  }
+
+  Future<void> _openHistory() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => MatchHistoryScreen(account: widget.account, repository: widget.matches),
+      ),
+    );
+    if (mounted) {
+      _reload();
+    }
+  }
+
+  Future<void> _openMatch(SnookerMatch match) async {
+    final screen = match.state.matchOver
+        ? MatchDetailScreen(match: match, repository: widget.matches, account: widget.account)
+        : LiveMatchScreen(match: match, repository: widget.matches);
+    await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
+    if (mounted) {
+      _reload();
+    }
+  }
+
+  void _reload() {
+    final next = widget.matches.listMatches(widget.account.id);
+    setState(() {
+      _matches = next;
+    });
   }
 }
 
-class _SportCard extends StatelessWidget {
-  const _SportCard({required this.title, required this.detail});
+class _RecordCard extends StatelessWidget {
+  const _RecordCard({required this.stats});
 
-  final String title;
-  final String detail;
+  final PlayerStatistics stats;
 
   @override
   Widget build(BuildContext context) {
+    if (stats.matchesPlayed == 0) {
+      return const Card(
+        child: Padding(
+          padding: EdgeInsets.all(16),
+          child: Text('No Standard Snooker results for your account yet.'),
+        ),
+      );
+    }
+    final wins = stats.winPercentage;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(title, style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 4),
-            Text(detail, style: Theme.of(context).textTheme.bodyMedium),
-          ],
+        child: Text(
+          'Standard Snooker\n'
+          '${stats.matchesPlayed} played · ${stats.matchesWon} won · ${stats.matchesLost} lost'
+          '${wins == null ? '' : ' · ${(wins * 100).toStringAsFixed(0)}%'}'
+          '\nFrames ${stats.framesWon}-${stats.framesLost} · Highest break ${stats.highestBreak}',
         ),
       ),
     );

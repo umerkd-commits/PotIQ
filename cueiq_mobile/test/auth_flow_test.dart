@@ -53,19 +53,19 @@ void main() {
     await _signIn(tester);
 
     expect(find.text('Hello, Alex Player'), findsOneWidget);
-    expect(find.text('Snooker'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('American 8-ball'), 200);
-    expect(find.text('American 8-ball'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('American 9-ball'), 200);
-    expect(find.text('American 9-ball'), findsOneWidget);
+    expect(find.text('Start match'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('No snooker matches yet.'),
       200,
     );
-    expect(
-      find.text('No snooker matches yet.'),
-      findsOneWidget,
-    );
+    expect(find.text('No snooker matches yet.'), findsOneWidget);
+
+    await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Play')));
+    await tester.pumpAndSettle();
+    expect(find.text('Standard Snooker'), findsWidgets);
+    await tester.scrollUntilVisible(find.text('American 8-ball'), 200);
+    expect(find.text('American 8-ball'), findsOneWidget);
+    expect(find.text('Not available yet.'), findsWidgets);
   });
 
   testWidgets('registration opens the profile identity', (tester) async {

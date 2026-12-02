@@ -34,5 +34,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('1'), findsWidgets);
     expect(find.text('Break 1'), findsOneWidget);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(HomeScreen.historyKey));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Alex Player v Walk In'));
+    await tester.pumpAndSettle();
+    expect(find.text('Potted Red'), findsOneWidget);
+    expect(find.textContaining('1–0'), findsWidgets);
   });
 }
