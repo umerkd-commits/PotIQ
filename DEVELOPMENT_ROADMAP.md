@@ -2,7 +2,7 @@
 
 Status: proposed sequence, 2026-12-02. Implementation has not started.
 
-The sequence below follows the product's suggested phases, with three adjustments:
+Player subscriptions are specified and are not being built yet. Prices stay in `subscription_prices`. Payment work starts only after the core player app is working and that phase is approved. The sequence below follows the product's suggested phases, with three adjustments:
 
 1. A written approval gate sits between documentation and the first migration.
 2. One thin vertical slice is scheduled as soon as standard snooker rules and billing increments are known, so tenancy, billing, scoring authority, realtime, and QR are proven together before the remaining seven formats.
@@ -240,22 +240,40 @@ Exit criteria:
 - A tournament match uses the same engine as a club match of that mode.
 - Withdrawing an entry does not delete completed results.
 
-## Phase 13 — Subscriptions and commercial configuration
+## Phase 13 — Player subscriptions, then club commercial configuration
 
-Depends on plan contents and prices, which can be drafted late without blocking club operations in a pilot.
+Player billing waits until registration, profiles, and at least one real match flow work. Design is already recorded in the product and architecture documents. This phase does not start by adding a payment SDK to Flutter.
 
-Work:
+Player work, in order:
+
+- Google and Apple sign-in beside the existing email and password registration.
+- Tables for plans, regional prices, subscriptions, grants, payment events, and invitations. Enable RLS in the same migration.
+- Server-side trial start, `player_has_access`, and `get_my_subscription`.
+- A status screen that renders the server payload, including renewal date, with no price literals in Dart.
+- One billing channel at a time: App Store, Play, then web after a provider is chosen.
+- Cancellation that waits for the channel confirmation.
+- Founder invitations and redemption tracking.
+- Manual trial extensions and promotional grants.
+
+Exit criteria for players:
+
+- A second registration call does not create a second trial.
+- A player cannot update their own period end.
+- Expired players can still read their profile and match history.
+- Pakistan and UAE amounts can be changed by editing price rows.
+- An invitation redemption is visible to the founder who created it.
+
+Club commercial work remains after the club dashboard exists:
 
 - `platform_admin/` application.
 - Plan, feature, and limit editors.
-- Organization subscription status without a payment provider.
-- Enforcement of limits at the moment a limited resource is created.
-- Club view of the current plan.
+- Organization subscription status.
+- Enforcement of club limits when a limited resource is created.
 
-Exit criteria:
+Club exit criteria:
 
 - A club owner cannot edit the plan catalog.
-- A platform administrator's access to private club data is either absent or audited. The support-access question must be answered before any impersonation tool is built.
+- A platform administrator's access to private club data is either absent or audited.
 - No card data is collected.
 
 Payment capture is a later phase of its own and needs a provider decision, a compliance review, and a separate approval.

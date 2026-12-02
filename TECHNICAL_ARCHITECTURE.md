@@ -263,18 +263,57 @@ Rankings read from results or from the projections. A ranking list is scoped by 
 
 Tournament matches are ordinary matches with a tournament id and a slot id. They use the same engines. Bracket shape is configuration. The first bracket type is **unresolved**.
 
-## 12. Commercial configuration
+## 12. Player subscriptions
 
-Plans, prices, and feature limits live in tables maintained from platform admin:
+The first commercial product is a player subscription. Club plans stay in the schema for a later phase and do not grant player access. Nothing in this section is implemented. The Flutter app must not contain prices or payment-provider calls.
 
-- `subscription_plans`
-- `subscription_plan_features`
-- `subscription_plan_limits`
-- `organization_subscriptions`
+### 12.1 One entitlement, three billing channels
 
-Enforcement points ask `feature_enabled(organization_id, feature_key)` and `within_limit(organization_id, limit_key)` before creating a limited resource. With no payment provider, a subscription status is set by a platform administrator (`trialing`, `active`, `past_due`, `canceled`). Those statuses are a proposed enum.
+Access is a server decision. Billing is a channel that feeds that decision.
 
-The AED 1,000–2,000 monthly range is historical context, not a seed price. Do not seed it as live pricing.
+| Channel | Who charges the player | How the server learns about it |
+| --- | --- | --- |
+| `app_store` | Apple, through In-App Purchase | App Store Server Notifications, verified on the server |
+| `play_store` | Google Play Billing | Play developer notifications and purchase-token verification |
+| `web` | A web provider that is not chosen yet | That provider's signed webhooks |
+| `manual` | Nobody | An operator grant or an invitation promotion |
+
+iOS digital access sold inside the iOS app has to use the App Store channel. Android digital access sold inside the Play app has to use the Play channel. The web channel is for checkout outside those apps. The app asks the server for the product identifier for its channel. It does not choose the amount.
+
+A later adapter per channel translates a verified provider event into the same subscription row. The client is not one of those adapters.
+
+### 12.2 Records
+
+Detailed columns are in [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md).
+
+- `subscription_plans` defines the player plan, including `trial_days`. The proposed trial is 14 days.
+- `subscription_prices` holds one current amount per market. Proposed rows, not seeded: Pakistan, PKR 200000 minor units (PKR 2,000); United Arab Emirates, AED 3000 minor units (AED 30). Each row can store the Apple product id, the Google product id, and a web price id.
+- `player_subscriptions` is the billing agreement: status, period end, cancel-at-period-end, and the provider subscription id.
+- `player_access_grants` covers the initial trial, a promotional period, and a manual extension. Grants do not overwrite the store subscription.
+- `payment_events` is an append-only log of verified provider events. It stores no card numbers.
+- `player_invitations` and `player_invitation_redemptions` let the founder issue a code and see which accounts used it.
+
+### 12.3 Trial and registration
+
+Email, Google, and Apple sign-in all create the same Supabase user. Google and Apple are required before the subscription launch and are not added in the current app build.
+
+After the first profile exists, a database function starts a trial when that user has never had a player trial or a player subscription. The function is idempotent. Invitation redemption can add a separate grant when the invitation says so. Registration works with no code.
+
+The client cannot insert a subscription or a grant.
+
+### 12.4 What the player sees
+
+`get_my_subscription()` returns status, renewal timestamp, currency, amount, channel, and whether cancellation is scheduled. The renewal timestamp is the trial end during a trial and the current period end while a paid subscription renews. The Flutter screen, when it is built, renders that payload and does not format a private price list.
+
+Cancel calls `request_subscription_cancellation()`. For store channels, the server starts the store flow and waits for the store notification before changing status. Access remains until the period end. Profile, match, and statistics rows are not deleted when the status becomes `expired`.
+
+### 12.5 Enforcement
+
+`player_has_access(user_id)` is true while a grant or an active subscription covers the current time. Policies and Edge Functions call it for features the plan marks as paid. Profile and match-history reads stay allowed after expiry. Which other features are paid is unresolved, so no screen is locked by this design yet.
+
+Players can read their own status through the function. They cannot update price rows, grants, or provider identifiers. Webhook handlers use the service role and reject unsigned events.
+
+Club limits continue to use organization subscriptions when that phase starts. A club plan does not satisfy `player_has_access`.
 
 ## 13. Files
 

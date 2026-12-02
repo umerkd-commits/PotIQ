@@ -4,7 +4,7 @@ This document is the permanent engineering guide for PotIQ. Developers and AI co
 
 ## Product in one paragraph
 
-PotIQ is a commercial, multi-tenant operating platform for clubs that offer snooker, American 8-ball, and American 9-ball. One person has one account and may be a player, a club employee, and a club owner at the same time. Clubs are the paying customers. Players and spectators use the same ecosystem. The backend is the authority for permissions, billing, and match results.
+PotIQ is a player-first platform for snooker, American 8-ball, and American 9-ball, with club operations planned later. One person has one account and may later also be a club employee or owner. The first commercial product is a recurring player subscription. Prices, trials, and payment channels are server data. The backend is the authority for permissions, entitlements, and match results.
 
 ## Instructions for AI agents
 
@@ -23,6 +23,7 @@ PotIQ is a commercial, multi-tenant operating platform for clubs that offer snoo
 13. A successful build does not prove a scoring rule. Game engines need tests for legal actions, illegal actions, and end conditions.
 14. Leave unrelated refactors and drive-by formatting out of the change.
 15. Record meaningful behaviour changes in [CHANGELOG.md](CHANGELOG.md).
+16. Do not hardcode subscription prices, currencies, or payment-provider logic in Flutter or Next.js. The client displays amounts and product identifiers returned by the server. Do not add a payment SDK until the core player app is working and that phase is explicitly approved.
 
 ## Repository map
 

@@ -29,7 +29,11 @@ A club may offer snooker, American 8-ball, American 9-ball, or any combination. 
 - Scoring formats are separate modules.
 - Live match state has one authoritative server record.
 - Public links must not expose private player or club data.
-- Payment processing is not part of the first build. The commercial model is designed so payments can be added later.
+- Player registration is independent of any club.
+- Players can register with Google, Apple, or email and password.
+- Subscription eligibility is decided on the server. The app cannot grant itself a trial or a paid period.
+- Prices and payment providers are configuration. They are not constants in the client.
+- Payment capture is specified and is not implemented until the core player app is working.
 
 ## 3. Experiences
 
@@ -41,7 +45,7 @@ PotIQ is four experiences on one backend and one account system.
 
 Players can:
 
-- Register and log in.
+- Register and log in with Google, Apple, or email and password.
 - Create and edit a personal profile, including a profile picture.
 - Discover nearby clubs and search clubs by name and location.
 - View club profiles and switch between clubs.
@@ -55,7 +59,9 @@ Players can:
 - Receive notifications.
 - Track achievements.
 - Manage account preferences.
-- Reach future premium player features.
+- See subscription status and the renewal date.
+- Cancel a subscription without losing the player profile or match history.
+- Redeem a founder invitation, which is optional and is not required to register.
 
 Statistics are separate for snooker, 8-ball, and 9-ball, and separate again for game modes where the mode changes the meaning of the statistic.
 
@@ -65,7 +71,7 @@ Statistics are separate for snooker, 8-ball, and 9-ball, and separate again for 
 - Whether guest players can be added to a frame without a PotIQ account.
 - The default visibility of a player profile.
 - Which notification channels are required first: in-app, push, email, or a combination.
-- What "premium player features" include, and whether they ship in the first commercial release.
+- Which features require an active trial or subscription. Profile and match history stay available after expiry. The rest of the paywall is not decided.
 - Languages beyond English. Arabic has not been specified.
 - Minimum age and the account-deletion process.
 
@@ -302,17 +308,40 @@ Statistics stay inside their discipline. Snooker results do not feed 8-ball stat
 
 ## 11. Commercial model
 
-**Confirmed.**
+**Confirmed.** PotIQ's first commercial product is a subscription for players. A player can register with no club and no invitation. Club subscriptions remain a later product and use separate records.
 
-- The business is club-first.
-- Possible revenue lines: club subscriptions, premium club packages, player premium subscriptions, verified player features, and later commercial features.
-- A previous discussion mentioned club pricing of about AED 1,000–2,000 per month. That range is not an approved price.
-- Packages, feature limits, and prices are configurable.
-- Payment processing is not implemented in the current phase.
+Registration methods:
 
-**Proposed.** Platform administrators can create plans and attach feature keys and numeric limits. An organization's subscription points at a plan. Enforcement checks the plan before creating a limited resource (for example, another table or another location). No card data is stored.
+- Google sign-in.
+- Apple sign-in.
+- Email and password.
 
-**Unresolved.** Final prices, currencies of sale, billing period, trial length, what each plan includes, and the future payment provider.
+Subscription behaviour:
+
+- Each new eligible player receives one free trial. The proposed length is 14 days. The length is stored on the plan, not in the app.
+- The server starts the trial. The client cannot choose the end date.
+- The player can see status and the renewal date.
+- Prices are regional and configurable. The initial proposals are PKR 2,000 per month for Pakistan and AED 30 per month for the UAE. They are not approved list prices and are not hardcoded.
+- Billing is recurring and monthly once a payment channel is connected.
+- The player can cancel. Access continues until the paid or trial period ends, then the subscription expires.
+- Expiry does not delete the profile, match history, or statistics.
+- A founder can invite players, attach a promotion or an extended trial to that invitation, and see who registered with it.
+- An operator can grant promotional access or extend a trial without a store purchase.
+- The same entitlement can be paid through the Apple App Store, Google Play, or a web checkout. The web provider is not chosen.
+
+**Not implemented yet.** No payment SDK, no charge, and no price constant is added while the core player app is still being built. Email and password registration already exists. Google and Apple sign-in are required before subscriptions launch and are not part of this documentation change.
+
+**Proposed enforcement.** A server function reports whether the player currently has access. Paid features call that function. Profile reads and match-history reads do not. Status shown in the app comes from that function, including the currency and amount for the player's price row.
+
+**Unresolved.**
+
+- Which features lock when the trial or subscription ends.
+- How "eligible" is defined beyond "this account has not already had a player trial or paid player subscription." A second account by the same person is not yet prevented.
+- Whether the proposed prices include tax.
+- Which country selects the price: the store's storefront, a country on the profile, or another rule.
+- The web payment provider.
+- Whether a failed renewal has a grace period before access ends.
+- Whether cancellation on iOS and Android must be completed in the store's subscription settings. The server must not mark a store subscription canceled until the store says so.
 
 ## 12. Notifications and achievements
 
@@ -322,7 +351,7 @@ Statistics stay inside their discipline. Snooker results do not feed 8-ball stat
 
 The following are not requirements of this baseline:
 
-- Payment capture, invoices to card networks, or tax filing.
+- Implementing payment capture before the core player app works. The subscription design itself is in scope.
 - A second scoring implementation hidden inside the user interface.
 - Combining disciplines into one rating.
 - Betting, wagering, or cash-game settlement between players.

@@ -547,7 +547,7 @@ No row stores a blended snooker-plus-pool metric.
 
 ## 7. Subscriptions
 
-No payment-provider identifiers are required yet. A nullable `external_reference` can wait until a provider exists.
+Player subscriptions and later club subscriptions share a plan catalog and use different agreement tables. Prices are rows. Proposed amounts are not inserted. No payment provider is connected in the current app.
 
 ### `subscription_plans`
 
@@ -556,11 +556,108 @@ No payment-provider identifiers are required yet. A nullable `external_reference
 | `id` | uuid | Primary key. |
 | `code` | text | Unique. |
 | `name` | text | |
-| `currency_code` | char(3) | |
-| `amount_minor` | integer | Nullable while price is unapproved. |
-| `billing_interval` | text | `month` or `year`. Proposed. |
+| `audience` | text | `player` or `club`. |
+| `billing_interval` | text | `month` for the player plan. |
+| `trial_days` | integer | Player plans. Proposed value 14. Not a client constant. |
 | `status` | text | `draft`, `active`, `retired`. |
 | `created_at` | timestamptz | |
+
+### `subscription_prices`
+
+One sellable amount for a plan in a market. Changing a price inserts a successor and sets `effective_to` on the old row.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | uuid | Primary key. |
+| `plan_id` | uuid | Not null. |
+| `country_code` | char(2) | ISO country. Proposed markets: `PK`, `AE`. |
+| `currency_code` | char(3) | `PKR` or `AED` for the proposals. |
+| `amount_minor` | integer | PKR 2,000 is 200000 minor units. AED 30 is 3000 minor units. |
+| `apple_product_id` | text | Nullable until App Store products exist. |
+| `google_product_id` | text | Nullable until Play products exist. |
+| `web_price_id` | text | Nullable until a web provider is chosen. |
+| `effective_from` | timestamptz | |
+| `effective_to` | timestamptz | Nullable. |
+| Unique | | One open price per `(plan_id, country_code)`. |
+
+### `player_subscriptions`
+
+The billing agreement. Players cannot insert or update this table.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | uuid | Primary key. |
+| `user_id` | uuid | Not null. References `profiles.id`. |
+| `plan_id` | uuid | Not null. |
+| `price_id` | uuid | Nullable during a trial that has not selected a paid price. |
+| `channel` | text | `app_store`, `play_store`, `web`, `manual`. |
+| `status` | text | `trialing`, `active`, `past_due`, `canceled`, `expired`. |
+| `trial_ends_at` | timestamptz | Nullable. |
+| `current_period_start` | timestamptz | Nullable. |
+| `current_period_end` | timestamptz | Renewal date shown to the player while active. |
+| `cancel_at_period_end` | boolean | Default false. |
+| `canceled_at` | timestamptz | Nullable. |
+| `provider_customer_id` | text | Nullable. Not a card number. |
+| `provider_subscription_id` | text | Nullable. Unique when present. |
+| `created_at` | timestamptz | |
+
+A partial unique index allows one non-expired row per user. History rows stay.
+
+### `player_access_grants`
+
+Trial, promotion, and manual extension. These do not delete or rewrite `player_subscriptions`.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | uuid | Primary key. |
+| `user_id` | uuid | Not null. |
+| `source` | text | `trial`, `promotion`, `manual`, `subscription`. |
+| `source_id` | uuid | Invitation, grant, or subscription id. |
+| `starts_at` | timestamptz | |
+| `ends_at` | timestamptz | |
+| `reason` | text | Required for `manual`. |
+| `created_by` | uuid | Nullable for the automatic trial. |
+| `created_at` | timestamptz | |
+
+`player_has_access(user_id)` is true when the current time falls inside a grant, or a subscription for that user is `trialing` or `active` and the current time is before `current_period_end`. `past_due` does not grant access until a grace rule exists.
+
+### `payment_events`
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | uuid | Primary key. |
+| `channel` | text | |
+| `provider_event_id` | text | Unique per channel. |
+| `player_subscription_id` | uuid | Nullable until matched. |
+| `payload` | jsonb | Verified event. No card data. |
+| `received_at` | timestamptz | |
+
+### `player_invitations`
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | uuid | Primary key. |
+| `code` | text | Unique. Stored hashed if the code should not be readable later. The raw code is shown once to the founder. |
+| `created_by` | uuid | Founder or operator. |
+| `label` | text | |
+| `max_uses` | integer | Nullable means no cap. |
+| `use_count` | integer | Default 0. |
+| `expires_at` | timestamptz | Nullable. |
+| `grant_source` | text | `none`, `trial`, or `promotion`. |
+| `grant_days` | integer | Nullable. Used when the invitation adds days beyond the plan trial. |
+| `revoked_at` | timestamptz | Nullable. |
+| `created_at` | timestamptz | |
+
+### `player_invitation_redemptions`
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | uuid | Primary key. |
+| `invitation_id` | uuid | Not null. |
+| `user_id` | uuid | Not null. Unique. A player redeems one invitation. |
+| `redeemed_at` | timestamptz | |
+
+`redeem_invitation(code)` runs only for the signed-in user, rejects revoked and exhausted codes, and is the only insert path for redemptions.
 
 ### `subscription_plan_features`
 
@@ -582,11 +679,13 @@ No payment-provider identifiers are required yet. A nullable `external_reference
 
 ### `organization_subscriptions`
 
+Later club billing. A row here does not make `player_has_access` true.
+
 | Column | Type | Notes |
 | --- | --- | --- |
 | `id` | uuid | Primary key. |
 | `organization_id` | uuid | Not null. |
-| `plan_id` | uuid | Not null. |
+| `plan_id` | uuid | Not null. Audience must be `club`. |
 | `status` | text | `trialing`, `active`, `past_due`, `canceled`. Proposed. |
 | `current_period_start` | timestamptz | Nullable until commercial terms exist. |
 | `current_period_end` | timestamptz | Nullable. |
@@ -630,6 +729,7 @@ auth.users
   └── profiles
         ├── player_profiles
         ├── platform_roles
+        ├── player_subscriptions / player_access_grants / invitation redemptions
         ├── organization_memberships ── organizations ── organization_subscriptions
         │                                      │
         │                                      ├── locations ── club_tables ── table_sessions
@@ -679,7 +779,8 @@ Enable RLS on every table above. Add policies in the same migration that creates
 | Tournaments and rankings | Members, plus a public function for rows the club marked public. Public-ness of tournaments is unresolved, so the public function returns nothing until a `visibility` column is approved. | `tournaments.manage`. |
 | Statistics | The player, club members with `rankings.view` for club-scoped rows, and a public function for public profiles. | Inserts and updates only by the rebuild function, executed with a role that is not the end user. |
 | Notifications | The recipient. | Server functions. |
-| Plans | Platform administrators, and club owners reading the plan they are on or plans offered publicly. | `platform.plans.manage`. |
+| Plans and prices | Platform administrators. Players read their own status through `get_my_subscription`, not by selecting price or provider columns directly. | `platform.plans.manage`. Players have no insert or update. |
+| Player subscriptions, grants, payment events, invitations | The player reads only their status function and their redemptions. | Service role and operator functions. Webhooks insert payment events. |
 | Audit | Organization members with an owner or manager role for their organization. Platform administrators for platform rows. | Insert by functions. No update or delete. |
 
 Anonymous role:

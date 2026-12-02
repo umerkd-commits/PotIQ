@@ -1,0 +1,7 @@
+# Secrets. The mobile app reads SUPABASE_URL and SUPABASE_ANON_KEY from
+# cueiq_mobile/env.json, which is gitignored inside that project.
+.env
+.env.*
+**/env.json
+**/dart_defines.json
+**/*service*role*
