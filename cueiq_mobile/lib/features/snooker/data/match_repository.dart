@@ -25,3 +25,8 @@ abstract class MatchRepository {
 
   Future<SnookerMatch?> getMatch(String id);
 }
+
+/// The existing authenticated save path used after a local event is durable.
+abstract class SyncingMatchRepository implements MatchRepository {
+  Future<void> publishAccepted(SnookerMatch before, SnookerMatch after);
+}

@@ -107,12 +107,18 @@ class SnookerMatch {
   MatchParticipant player(int slot) => players.firstWhere((item) => item.slot == slot);
 }
 
+/// Postgres unique_violation. The scoring event id is the stable identity.
+bool isExistingEventConflict(String? code) => code == '23505';
+
 class CommitResult {
   const CommitResult._({this.match, this.error});
 
   const CommitResult.ok(SnookerMatch match) : this._(match: match);
 
   const CommitResult.rejected(String error) : this._(error: error);
+
+  /// The shot is durable on this phone, and the server copy still needs another try.
+  const CommitResult.savedLocally(SnookerMatch match, String notice) : this._(match: match, error: notice);
 
   final SnookerMatch? match;
   final String? error;

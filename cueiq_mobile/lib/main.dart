@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'app/potiq_app.dart';
@@ -6,6 +9,8 @@ import 'core/config/supabase_config.dart';
 import 'features/authentication/auth_callback.dart';
 import 'features/authentication/auth_repository.dart';
 import 'features/authentication/supabase_auth_repository.dart';
+import 'features/snooker/data/local_first_match_repository.dart';
+import 'features/snooker/data/local_match_store.dart';
 import 'features/snooker/data/match_repository.dart';
 import 'features/snooker/data/supabase_match_repository.dart';
 
@@ -26,7 +31,11 @@ Future<void> main() async {
         ),
       );
       repository = SupabaseAuthRepository(supabase.client);
-      matches = SupabaseMatchRepository(supabase.client);
+      final documents = await getApplicationDocumentsDirectory();
+      matches = LocalFirstMatchRepository(
+        remote: SupabaseMatchRepository(supabase.client),
+        store: LocalMatchStore(root: Directory('${documents.path}/potiq')),
+      );
       startupMessage = null;
     } catch (_) {
       repository = null;

@@ -14,7 +14,7 @@ class MatchStorageException implements Exception {
   String toString() => message;
 }
 
-class SupabaseMatchRepository implements MatchRepository {
+class SupabaseMatchRepository implements SyncingMatchRepository {
   SupabaseMatchRepository(this._client);
 
   final SupabaseClient _client;
@@ -212,8 +212,27 @@ class SupabaseMatchRepository implements MatchRepository {
     }
   }
 
-  Future<void> _insertEvent(StoredEvent event) {
-    return _client.from('scoring_events').insert(scoringEventRow(event));
+  /// Uploads one already-accepted event. A repeat of the same event id does not insert another row.
+  @override
+  Future<void> publishAccepted(SnookerMatch before, SnookerMatch after) async {
+    await _insertEvent(after.events.last);
+    await _syncProjection(before, after);
+  }
+
+  Future<void> _insertEvent(StoredEvent event) async {
+    try {
+      await _client.from('scoring_events').insert(scoringEventRow(event));
+    } on PostgrestException catch (error) {
+      if (!isExistingEventConflict(error.code)) {
+        rethrow;
+      }
+      final rows = await _client.from('scoring_events').select('id').eq('id', event.id).limit(1);
+      if (rows.isEmpty) {
+        throw const MatchStorageException(
+          'Saved on this phone. The server already has a different shot in that position, so this shot was not changed.',
+        );
+      }
+    }
   }
 
   Future<void> _syncProjection(SnookerMatch before, SnookerMatch after) async {
