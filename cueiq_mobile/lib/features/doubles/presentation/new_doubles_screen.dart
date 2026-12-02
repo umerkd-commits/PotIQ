@@ -58,7 +58,7 @@ class _NewDoublesScreenState extends State<NewDoublesScreen> {
 
   @override
   Widget build(BuildContext context) {
-    const roles = ['A1', 'A2', 'B1', 'B2'];
+    const roles = ['A1', 'B1', 'A2', 'B2'];
     return Scaffold(
       appBar: AppBar(title: Text(widget.mode.label)),
       body: ListView(
@@ -92,7 +92,7 @@ class _NewDoublesScreenState extends State<NewDoublesScreen> {
               enabled: !_busy && !(index == 0 && _playing),
               controller: _names[index],
               decoration: InputDecoration(
-                labelText: '${index < 2 ? 'Team A' : 'Team B'} ${roles[index]}',
+                labelText: '${DoublesRotation.teamName(DoublesRotation.teamOf(index))} ${roles[index]}',
               ),
               onChanged: (value) => _picks[index] = _picks[index].named(value),
             ),

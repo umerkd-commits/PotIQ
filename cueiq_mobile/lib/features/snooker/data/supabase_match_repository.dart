@@ -176,7 +176,11 @@ class SupabaseMatchRepository implements SyncingMatchRepository {
   @override
   Future<List<SnookerMatch>> listMatches(String userId) async {
     try {
-      final rows = await _client.from('matches').select().order('started_at', ascending: false);
+      final rows = await _client
+          .from('matches')
+          .select()
+          .eq('game_mode', 'snooker_standard')
+          .order('started_at', ascending: false);
       final ids = [for (final row in rows) row['id'] as String];
       if (ids.isEmpty) {
         return const [];
@@ -200,7 +204,7 @@ class SupabaseMatchRepository implements SyncingMatchRepository {
   @override
   Future<SnookerMatch?> getMatch(String id) async {
     try {
-      final rows = await _client.from('matches').select().eq('id', id);
+      final rows = await _client.from('matches').select().eq('id', id).eq('game_mode', 'snooker_standard');
       if (rows.isEmpty) {
         return null;
       }

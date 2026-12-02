@@ -11,6 +11,7 @@ import 'features/authentication/auth_repository.dart';
 import 'features/authentication/supabase_auth_repository.dart';
 import 'features/doubles/data/doubles_repository.dart';
 import 'features/doubles/data/doubles_store.dart';
+import 'features/doubles/data/supabase_doubles_repository.dart';
 import 'features/snooker/data/local_first_match_repository.dart';
 import 'features/snooker/data/local_match_store.dart';
 import 'features/snooker/data/match_repository.dart';
@@ -43,6 +44,7 @@ Future<void> main() async {
       doubles = LocalDoublesRepository(
         v1: DoublesStore(root: Directory('$root/doubles-v1')),
         v2: DoublesStore(root: Directory('$root/doubles-v2')),
+        remote: SupabaseDoublesRepository(supabase.client),
       );
       startupMessage = null;
     } catch (_) {

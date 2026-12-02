@@ -13,22 +13,37 @@ extension DoublesModeFacts on DoublesMode {
     DoublesMode.v1 => 'doubles_v1',
     DoublesMode.v2 => 'doubles_v2',
   };
+
+  String get databaseName => switch (this) {
+    DoublesMode.v1 => 'snooker_doubles_v1',
+    DoublesMode.v2 => 'snooker_doubles_v2',
+  };
 }
 
-/// A1 = 0, A2 = 1, B1 = 2, B2 = 3. Teams are A (0) and B (1).
+DoublesMode? doublesModeFromDatabase(String? value) {
+  return switch (value) {
+    'snooker_doubles_v1' => DoublesMode.v1,
+    'snooker_doubles_v2' => DoublesMode.v2,
+    _ => null,
+  };
+}
+
+/// Slot 0 = A1, slot 1 = B1, slot 2 = A2, slot 3 = B2.
+/// Team A is slots 0 and 2. Team B is slots 1 and 3.
+/// Visits follow 0 → 1 → 2 → 3, which is A1 → B1 → A2 → B2.
 class DoublesRotation {
   const DoublesRotation._();
 
-  static const order = <int>[0, 2, 1, 3];
+  static const order = <int>[0, 1, 2, 3];
 
-  static int teamOf(int slot) => slot < 2 ? 0 : 1;
+  static int teamOf(int slot) => slot.isEven ? 0 : 1;
 
-  static int teammate(int slot) => slot.isEven ? slot + 1 : slot - 1;
+  static int teammate(int slot) => (slot + 2) % 4;
 
   static String role(int slot) => switch (slot) {
     0 => 'A1',
-    1 => 'A2',
-    2 => 'B1',
+    1 => 'B1',
+    2 => 'A2',
     3 => 'B2',
     _ => 'Player',
   };

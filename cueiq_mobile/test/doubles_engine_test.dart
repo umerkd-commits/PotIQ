@@ -17,21 +17,53 @@ void main() {
     expect(state.contributions, [8, 0, 0, 0]);
 
     state = ok(DoublesV1Engine.apply(state, const MissedPot()));
-    expect(state.frame.striker, 2);
+    expect(state.frame.striker, 1);
+    expect(DoublesRotation.role(state.frame.striker), 'B1');
     expect(state.breaks.single.playerSlot, 0);
     expect(state.breaks.single.points, 8);
     state = ok(DoublesV1Engine.apply(state, const SafetyShot()));
-    expect(state.frame.striker, 1);
+    expect(state.frame.striker, 2);
+    expect(DoublesRotation.role(state.frame.striker), 'A2');
     state = ok(DoublesV1Engine.apply(state, const MissedPot()));
     expect(state.frame.striker, 3);
+    expect(DoublesRotation.role(state.frame.striker), 'B2');
     state = ok(DoublesV1Engine.apply(state, const MissedPot()));
+    expect(state.frame.striker, 0);
+  });
+
+  test('slots 0 and 2 score for Team A, and slots 1 and 3 score for Team B', () {
+    expect(DoublesRotation.teamOf(0), 0);
+    expect(DoublesRotation.teamOf(2), 0);
+    expect(DoublesRotation.teamOf(1), 1);
+    expect(DoublesRotation.teamOf(3), 1);
+    expect(DoublesRotation.order, [0, 1, 2, 3]);
+
+    var state = DoublesMatch.start(mode: DoublesMode.v1, bestOf: 3);
+    state = ok(DoublesV1Engine.apply(state, const PotBall(SnookerBall.red)));
+    state = ok(DoublesV1Engine.apply(state, const MissedPot()));
+    expect(state.frame.striker, 1);
+    state = ok(DoublesV1Engine.apply(state, const PotBall(SnookerBall.yellow)));
+    state = ok(DoublesV1Engine.apply(state, const MissedPot()));
+    expect(state.frame.striker, 2);
+    state = ok(DoublesV1Engine.apply(state, const PotBall(SnookerBall.red)));
+    state = ok(DoublesV1Engine.apply(state, const MissedPot()));
+    expect(state.frame.striker, 3);
+    state = ok(DoublesV1Engine.apply(state, const PotBall(SnookerBall.brown)));
+    expect(state.frame.scores, [2, 6]);
+    expect(state.contributions, [1, 2, 1, 4]);
+    expect(state.breaks.map((entry) => entry.playerSlot), [0, 1, 2]);
+
+    state = ok(DoublesV1Engine.apply(state, const DeclareFoul(kind: FoulKind.failedToHitBallOn)));
+    expect(state.frame.scores, [6, 6]);
+    expect(state.contributions, [1, 2, 1, 4]);
     expect(state.frame.striker, 0);
   });
 
   test('V2 teammates alternate after every pot and a miss brings in the next visit', () {
     var state = DoublesMatch.start(mode: DoublesMode.v2, bestOf: 3);
     state = ok(DoublesV2Engine.apply(state, const PotBall(SnookerBall.red)));
-    expect(state.frame.striker, 1);
+    expect(state.frame.striker, 2);
+    expect(DoublesRotation.role(state.frame.striker), 'A2');
     expect(state.frame.visitStarter, 0);
     expect(state.breaks.single.points, 1);
     expect(state.breaks.single.playerSlot, 0);
@@ -39,12 +71,14 @@ void main() {
 
     state = ok(DoublesV2Engine.apply(state, const PotBall(SnookerBall.yellow)));
     expect(state.frame.striker, 0);
-    expect(state.contributions, [1, 2, 0, 0]);
-    expect(state.highestFor(1), 2);
+    expect(state.frame.scores, [3, 0]);
+    expect(state.contributions, [1, 0, 2, 0]);
+    expect(state.highestFor(2), 2);
 
     state = ok(DoublesV2Engine.apply(state, const MissedPot()));
-    expect(state.frame.striker, 2);
-    expect(state.frame.visitStarter, 2);
+    expect(state.frame.striker, 1);
+    expect(DoublesRotation.role(state.frame.striker), 'B1');
+    expect(state.frame.visitStarter, 1);
   });
 
   test('a rejected shot does not change the frame and a foul scores for the other team', () {
@@ -56,7 +90,8 @@ void main() {
     final fouled = ok(DoublesV1Engine.apply(start, const DeclareFoul(kind: FoulKind.failedToHitBallOn)));
     expect(fouled.frame.scores, [0, 4]);
     expect(fouled.contributions, [0, 0, 0, 0]);
-    expect(fouled.frame.striker, 2);
+    expect(fouled.frame.striker, 1);
+    expect(DoublesRotation.teamOf(fouled.frame.striker), 1);
     expect(fouled.frame.pending, RefereeDecision.freeBall);
   });
 
@@ -76,10 +111,12 @@ void main() {
     final teamAConcedes = ok(DoublesV1Engine.apply(start, const ConcedeFrame(slot: 0)));
     expect(teamAConcedes.frameNumber, 2);
     expect(teamAConcedes.framesWon, [0, 1]);
-    expect(teamAConcedes.frame.breaker, 1);
+    expect(teamAConcedes.frame.breaker, 2);
+    expect(DoublesRotation.role(teamAConcedes.frame.breaker), 'A2');
 
     final teamBConcedes = ok(DoublesV2Engine.apply(start, const ConcedeFrame(slot: 1)));
-    expect(teamBConcedes.frame.breaker, 2);
+    expect(teamBConcedes.frame.breaker, 1);
+    expect(DoublesRotation.role(teamBConcedes.frame.breaker), 'B1');
     expect(teamBConcedes.framesWon, [1, 0]);
   });
 
@@ -104,7 +141,7 @@ void main() {
       DoublesV1Engine.apply(foulBlack, const DeclareFoul(kind: FoulKind.ballOffTable, ballsPotted: [SnookerBall.black])),
     );
     expect(foulBlack.frame.respottedBlack, isTrue);
-    expect(foulBlack.frame.striker, 2);
+    expect(foulBlack.frame.striker, 1);
     expect(foulBlack.frame.scores, [17, 17]);
 
     var miss = DoublesMatch.start(mode: DoublesMode.v1, bestOf: 1);

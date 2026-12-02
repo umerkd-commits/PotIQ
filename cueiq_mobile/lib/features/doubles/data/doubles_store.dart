@@ -9,7 +9,9 @@ import 'doubles_records.dart';
 class DoublesStore {
   DoublesStore({required this.root});
 
-  static const schemaVersion = 1;
+  static const schemaVersion = 2;
+
+  /// Version 1 stored A2 in slot 1 and B1 in slot 2. It is migrated, not reinterpreted.
 
   final Directory root;
 
@@ -18,12 +20,33 @@ class DoublesStore {
     await _writeAtomic(file, jsonEncode(snapshot.toJson()));
   }
 
-  Future<DoublesSnapshot?> load(String matchId) async {
-    final json = await _readVersioned(File('${root.path}/matches/$matchId.json'));
-    if (json == null) {
-      return null;
+  Future<DoublesSnapshot?> load(String matchId) {
+    return _open(File('${root.path}/matches/$matchId.json'));
+  }
+
+  Future<void> markMatchUploaded(String matchId) async {
+    final snapshot = await load(matchId);
+    if (snapshot == null || snapshot.matchUploaded) {
+      return;
     }
-    return DoublesSnapshot.fromJson(json);
+    await save(DoublesSnapshot(match: snapshot.match, records: snapshot.records, matchUploaded: true));
+  }
+
+  Future<void> markUploaded(String matchId, String eventId) async {
+    final snapshot = await load(matchId);
+    if (snapshot == null) {
+      return;
+    }
+    await save(
+      DoublesSnapshot(
+        match: snapshot.match,
+        matchUploaded: snapshot.matchUploaded,
+        records: [
+          for (final record in snapshot.records)
+            record.event.id == eventId ? DoublesEventRecord(event: record.event, localSequence: record.localSequence, uploaded: true) : record,
+        ],
+      ),
+    );
   }
 
   Future<List<DoublesSnapshot>> loadAll() async {
@@ -36,12 +59,25 @@ class DoublesStore {
       if (entity is! File || !entity.path.endsWith('.json')) {
         continue;
       }
-      final json = await _readVersioned(entity);
-      if (json != null && json.containsKey('match')) {
-        snapshots.add(DoublesSnapshot.fromJson(json));
+      final snapshot = await _open(entity);
+      if (snapshot != null) {
+        snapshots.add(snapshot);
       }
     }
     return snapshots;
+  }
+
+  Future<DoublesSnapshot?> _open(File file) async {
+    final json = await _readVersioned(file);
+    if (json == null || !json.containsKey('match')) {
+      return null;
+    }
+    if (json['schemaVersion'] == 1) {
+      final migrated = migrateLegacyDoublesDocument(json);
+      await _writeAtomic(file, jsonEncode(migrated));
+      return DoublesSnapshot.fromJson(migrated);
+    }
+    return DoublesSnapshot.fromJson(json);
   }
 
   Future<void> _writeAtomic(File target, String contents) async {
@@ -80,9 +116,10 @@ class DoublesStore {
   }
 
   void _requireSupported(Map<String, Object?> json) {
-    if (json['schemaVersion'] != schemaVersion) {
+    final version = json['schemaVersion'];
+    if (version != 1 && version != schemaVersion) {
       throw DoublesRecoveryException(
-        'Saved doubles version ${json['schemaVersion']} is not supported. The file was left unchanged.',
+        'Saved doubles version $version is not supported. The file was left unchanged.',
       );
     }
   }
@@ -113,14 +150,16 @@ class DoublesRecoveryException implements Exception {
 }
 
 class DoublesSnapshot {
-  const DoublesSnapshot({required this.match, required this.records});
+  const DoublesSnapshot({required this.match, required this.records, this.matchUploaded = false});
 
   final DoublesMatchRecord match;
   final List<DoublesEventRecord> records;
+  final bool matchUploaded;
 
   Map<String, Object?> toJson() {
     return {
       'schemaVersion': DoublesStore.schemaVersion,
+      'matchUploaded': matchUploaded,
       'match': {
         'id': match.id,
         'createdBy': match.createdBy,
@@ -178,6 +217,7 @@ class DoublesSnapshot {
     ];
     return DoublesSnapshot(
       records: records,
+      matchUploaded: json['matchUploaded'] == true,
       match: DoublesMatchRecord(
         id: header['id']! as String,
         createdBy: header['createdBy']! as String,
@@ -202,7 +242,13 @@ class DoublesSnapshot {
     );
   }
 
-  static DoublesSnapshot capture(DoublesMatchRecord match, {List<DoublesEventRecord> previous = const []}) {
+  static DoublesSnapshot capture(
+    DoublesMatchRecord match, {
+    List<DoublesEventRecord> previous = const [],
+    bool matchUploaded = false,
+    Set<String> uploadedEventIds = const {},
+    Set<String> adoptedEventIds = const {},
+  }) {
     final existing = {for (final record in previous) record.event.id: record};
     var sequence = 0;
     for (final record in previous) {
@@ -213,28 +259,31 @@ class DoublesSnapshot {
     final records = <DoublesEventRecord>[];
     for (final event in match.events) {
       final kept = existing[event.id];
+      final uploaded = kept?.uploaded == true || uploadedEventIds.contains(event.id) || adoptedEventIds.contains(event.id);
       if (kept != null) {
-        records.add(DoublesEventRecord(event: event, localSequence: kept.localSequence));
+        records.add(DoublesEventRecord(event: event, localSequence: kept.localSequence, uploaded: uploaded));
         continue;
       }
       sequence += 1;
-      records.add(DoublesEventRecord(event: event, localSequence: sequence));
+      records.add(DoublesEventRecord(event: event, localSequence: sequence, uploaded: uploaded));
     }
-    return DoublesSnapshot(match: match, records: records);
+    return DoublesSnapshot(match: match, records: records, matchUploaded: matchUploaded);
   }
 }
 
 class DoublesEventRecord {
-  const DoublesEventRecord({required this.event, required this.localSequence});
+  const DoublesEventRecord({required this.event, required this.localSequence, this.uploaded = false});
 
   final DoublesEvent event;
   final int localSequence;
+  final bool uploaded;
 
   Map<String, Object?> toJson() {
     return {
       'id': event.id,
       'localSequence': localSequence,
       'serverEventIndex': event.eventIndex,
+      'uploaded': uploaded,
       'frameId': event.frameId,
       'frameNumber': event.frameNumber,
       'type': event.type,
@@ -252,6 +301,7 @@ class DoublesEventRecord {
   static DoublesEventRecord fromJson(Map<String, Object?> json) {
     return DoublesEventRecord(
       localSequence: _int(json['localSequence']),
+      uploaded: json['uploaded'] == true,
       event: DoublesEvent(
         id: json['id']! as String,
         matchId: '',
@@ -283,3 +333,47 @@ Map<String, Object?> _map(Object? value) {
 }
 
 int _int(Object? value) => value is int ? value : (value as num).toInt();
+
+/// Old local files used slot 1 for A2 and slot 2 for B1.
+/// The canonical seats are slot 0 A1, slot 1 B1, slot 2 A2, slot 3 B2.
+int canonicalSlotFromLegacy(int slot) {
+  return switch (slot) {
+    0 => 0,
+    1 => 2,
+    2 => 1,
+    3 => 3,
+    _ => throw DoublesRecoveryException(
+      'Saved doubles slot $slot cannot be migrated. The file was left unchanged.',
+    ),
+  };
+}
+
+Map<String, Object?> migrateLegacyDoublesDocument(Map<String, Object?> json) {
+  if (json['schemaVersion'] != 1) {
+    throw const DoublesRecoveryException('Only doubles file version 1 can be migrated.');
+  }
+  final match = _map(json['match']);
+  final players = <Map<String, Object?>>[];
+  for (final raw in match['players'] as List? ?? const []) {
+    final player = _map(raw);
+    players.add({...player, 'slot': canonicalSlotFromLegacy(_int(player['slot']))});
+  }
+  final events = <Map<String, Object?>>[];
+  for (final raw in json['events'] as List? ?? const []) {
+    final event = _map(raw);
+    final action = _map(event['action']);
+    final migratedAction = action['type'] == 'respotted_striker'
+        ? {...action, 'slot': canonicalSlotFromLegacy(_int(action['slot']))}
+        : action;
+    events.add({
+      ...event,
+      'playerSlot': event['playerSlot'] == null ? null : canonicalSlotFromLegacy(_int(event['playerSlot'])),
+      'action': migratedAction,
+    });
+  }
+  return {
+    'schemaVersion': DoublesStore.schemaVersion,
+    'match': {...match, 'players': players},
+    'events': events,
+  };
+}

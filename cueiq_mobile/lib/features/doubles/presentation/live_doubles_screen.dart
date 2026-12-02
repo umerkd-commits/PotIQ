@@ -24,6 +24,7 @@ class LiveDoublesScreen extends StatefulWidget {
 class _LiveDoublesScreenState extends State<LiveDoublesScreen> {
   late DoublesMatchRecord _match;
   String? _error;
+  String? _notice;
   var _details = false;
 
   @override
@@ -70,8 +71,9 @@ class _LiveDoublesScreenState extends State<LiveDoublesScreen> {
           Text('Break ${frame.currentBreak} · ${DoublesRotation.role(frame.striker)} highest ${state.highestFor(frame.striker)}'),
           if (frame.cueBallInHand) const Text('Cue ball in hand'),
           if (_error != null) Text(_error!, style: const TextStyle(color: PotiqColors.danger)),
+          if (_notice != null) Text(_notice!),
           const SizedBox(height: 8),
-          const Text('Saved on this phone. Doubles is not uploaded until the database update is approved.'),
+          const Text('Saved on this phone.'),
           const SizedBox(height: 12),
           if (frame.pending != RefereeDecision.none) _Decision(frame: frame, onAction: _commit),
           Wrap(
@@ -114,6 +116,7 @@ class _LiveDoublesScreenState extends State<LiveDoublesScreen> {
     setState(() {
       _match = result.match ?? _match;
       _error = result.error;
+      _notice = result.notice;
     });
   }
 
@@ -125,6 +128,7 @@ class _LiveDoublesScreenState extends State<LiveDoublesScreen> {
     setState(() {
       _match = result.match ?? _match;
       _error = result.error;
+      _notice = result.notice;
     });
   }
 

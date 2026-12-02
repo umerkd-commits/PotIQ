@@ -88,23 +88,20 @@ class DoublesMatchRecord {
   DoublesPlayer player(int slot) => players.firstWhere((player) => player.slot == slot);
 
   String title() {
-    final a1 = player(0).displayName;
-    final a2 = player(1).displayName;
-    final b1 = player(2).displayName;
-    final b2 = player(3).displayName;
-    return '$a1 & $a2 v $b1 & $b2';
+    return '${player(0).displayName} & ${player(2).displayName} v ${player(1).displayName} & ${player(3).displayName}';
   }
 }
 
 class DoublesCommit {
-  const DoublesCommit._({this.match, this.error});
+  const DoublesCommit._({this.match, this.error, this.notice});
 
-  const DoublesCommit.ok(DoublesMatchRecord match) : this._(match: match);
+  const DoublesCommit.ok(DoublesMatchRecord match, {String? notice}) : this._(match: match, notice: notice);
 
   const DoublesCommit.rejected(String error) : this._(error: error);
 
   final DoublesMatchRecord? match;
   final String? error;
+  final String? notice;
 }
 
 class DoublesBook {
