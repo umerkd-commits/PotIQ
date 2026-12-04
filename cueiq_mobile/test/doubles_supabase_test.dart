@@ -12,6 +12,7 @@ import 'package:cueiq_mobile/features/snooker/data/supabase_match_repository.dar
 import 'package:cueiq_mobile/features/snooker/domain/snooker_actions.dart';
 import 'package:cueiq_mobile/features/snooker/domain/snooker_ball.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// Reads and writes a real doubles match with the signed-in anon key.
@@ -21,12 +22,19 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 void main() {
   final config = _Config.load();
 
+  test('the Flutter test binding provides SharedPreferences', () async {
+    _installTestPreferences();
+    final preferences = await SharedPreferences.getInstance();
+    expect(preferences.getKeys(), isEmpty);
+  });
+
   test('Doubles V1 and V2 and Standard Snooker round-trip through Supabase', () async {
     final ready = config;
     if (ready == null) {
       markTestSkipped('Set POTIQ_TEST_EMAIL and POTIQ_TEST_PASSWORD to run the live Supabase round trip.');
       return;
     }
+    _installTestPreferences();
     await Supabase.initialize(url: ready.url, publishableKey: ready.anonKey);
     final client = Supabase.instance.client;
     final created = <String>[];
@@ -124,6 +132,11 @@ void main() {
       await client.auth.signOut();
     }
   });
+}
+
+void _installTestPreferences() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  SharedPreferences.setMockInitialValues(<String, Object>{});
 }
 
 class _Config {

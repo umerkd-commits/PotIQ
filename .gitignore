@@ -5,3 +5,5 @@
 **/env.json
 **/dart_defines.json
 **/*service*role*
+
+.DS_Store
