@@ -13,7 +13,12 @@ void main() {
       createdBy: 'player-1',
       bestOf: 5,
       players: const [
-        MatchParticipant(slot: 0, displayName: 'Alex Player', isGuest: false, userId: 'player-1'),
+        MatchParticipant(
+          slot: 0,
+          displayName: 'Alex Player',
+          isGuest: false,
+          userId: 'player-1',
+        ),
         MatchParticipant(slot: 1, displayName: 'Walk In', isGuest: true),
       ],
     );
@@ -23,7 +28,11 @@ void main() {
     expect(match.player(1).guestId, isNotNull);
     expect(match.bestOf, 5);
 
-    final committed = await repository.commit(match, const PotBall(SnookerBall.red), shotDurationMs: 1500);
+    final committed = await repository.commit(
+      match,
+      const PotBall(SnookerBall.red),
+      shotDurationMs: 1500,
+    );
     final saved = committed.match!;
     final row = scoringEventRow(saved.events.single);
     expect(row['user_id'], 'player-1');
@@ -64,6 +73,10 @@ void main() {
   test('actions round-trip through the stored event payload', () {
     final actions = <SnookerAction>[
       const PotBall(SnookerBall.pink, alsoPottedBallOn: true),
+      const PotBall(SnookerBall.red, isFluke: true),
+      const PotMultipleReds([PotAnnotation.intentional, PotAnnotation.fluke]),
+      const SetFlukeMarker(true),
+      const MarkBreakOff('opening-event-id'),
       const SafetyShot(),
       const MissedPot(),
       const DeclareFoul(
@@ -89,6 +102,209 @@ void main() {
     }
   });
 
+  test('Fluke is annotated on the next pot, clears on foul, and replays through undo', () async {
+    final repository = MemoryMatchRepository();
+    var match = await repository.startMatch(
+      createdBy: 'player-1',
+      bestOf: 3,
+      players: const [
+        MatchParticipant(
+          slot: 0,
+          displayName: 'Alex',
+          isGuest: false,
+          userId: 'player-1',
+        ),
+        MatchParticipant(
+          slot: 1,
+          displayName: 'Sam',
+          isGuest: false,
+          userId: 'player-2',
+        ),
+      ],
+    );
+    match = (await repository.commit(match, const SetFlukeMarker(true))).match!;
+    final potted = (await repository.commit(
+      match,
+      const PotBall(SnookerBall.red),
+    )).match!;
+    expect((potted.events.last.action as PotBall).isFluke, isTrue);
+    expect(potted.state.frame.scores, [1, 0]);
+    expect(potted.state.frame.flukeArmed, isFalse);
+    expect(describeAction(potted.events.last.action), contains('Fluke'));
+
+    final undone = (await repository.undo(potted)).match!;
+    expect(undone.state.frame.flukeArmed, isTrue);
+    expect(undone.state.frame.scores, [0, 0]);
+    final fouled = (await repository.commit(
+      undone,
+      const DeclareFoul(kind: FoulKind.inOff),
+    )).match!;
+    expect(fouled.state.frame.flukeArmed, isFalse);
+    expect(
+      MatchBook.replay(fouled.bestOf, fouled.events).frame.flukeArmed,
+      isFalse,
+    );
+  });
+
+  test('Fluke annotates a colour after red-colour-red and clears after a non-pot action', () async {
+    final repository = MemoryMatchRepository();
+    var match = await repository.startMatch(
+      createdBy: 'player-1',
+      bestOf: 3,
+      players: const [
+        MatchParticipant(
+          slot: 0,
+          displayName: 'Alex',
+          isGuest: false,
+          userId: 'player-1',
+        ),
+        MatchParticipant(
+          slot: 1,
+          displayName: 'Sam',
+          isGuest: false,
+          userId: 'player-2',
+        ),
+      ],
+    );
+    match = (await repository.commit(
+      match,
+      const PotBall(SnookerBall.red),
+    )).match!;
+    match = (await repository.commit(
+      match,
+      const PotBall(SnookerBall.black),
+    )).match!;
+    match = (await repository.commit(match, const MissedPot())).match!;
+    expect(match.state.frame.striker, 1);
+    expect(match.state.frame.awaitingColour, isFalse);
+    match = (await repository.commit(
+      match,
+      const PotBall(SnookerBall.red),
+    )).match!;
+    match = (await repository.commit(match, const SetFlukeMarker(true))).match!;
+    final colour = (await repository.commit(
+      match,
+      const PotBall(SnookerBall.blue),
+    )).match!;
+    expect((colour.events.last.action as PotBall).isFluke, isTrue);
+    expect(colour.state.frame.scores, [8, 6]);
+    expect(colour.state.frame.flukeArmed, isFalse);
+
+    final armed = (await repository.commit(
+      colour,
+      const SetFlukeMarker(true),
+    )).match!;
+    final safety = (await repository.commit(armed, const SafetyShot())).match!;
+    expect(safety.state.frame.flukeArmed, isFalse);
+    expect(
+      MatchBook.replay(safety.bestOf, safety.events).frame.flukeArmed,
+      isFalse,
+    );
+  });
+
+  test(
+    'opening break-off marks the recorded first shot and preserves its player',
+    () async {
+      final repository = MemoryMatchRepository();
+      final started = await repository.startMatch(
+        createdBy: 'player-1',
+        bestOf: 3,
+        players: const [
+          MatchParticipant(
+            slot: 0,
+            displayName: 'Alex',
+            isGuest: false,
+            userId: 'player-1',
+          ),
+          MatchParticipant(
+            slot: 1,
+            displayName: 'Sam',
+            isGuest: false,
+            userId: 'player-2',
+          ),
+        ],
+      );
+      final opening = (await repository.commit(
+        started,
+        const SafetyShot(),
+      )).match!;
+      final marked = (await repository.commit(
+        opening,
+        MarkBreakOff(opening.events.single.id),
+      )).match!;
+      expect(marked.events.last.playerSlot, 0);
+      expect(marked.events.last.type, 'break_off');
+      expect(marked.state.frame.striker, 1);
+      expect(MatchBook.replay(marked.bestOf, marked.events).frame.striker, 1);
+      final undone = (await repository.undo(marked)).match!;
+      expect(undone.state.frame.striker, 1);
+      expect(MatchBook.replay(undone.bestOf, undone.events).frame.striker, 1);
+      expect(undone.events[1].action, isA<MarkBreakOff>());
+      expect(
+        (await repository.commit(
+          marked,
+          MarkBreakOff(opening.events.single.id),
+        )).error,
+        contains('already marked'),
+      );
+    },
+  );
+
+  test(
+    'multi-red event stores one event, its annotations, points, and statistics',
+    () async {
+      final repository = MemoryMatchRepository();
+      final started = await repository.startMatch(
+        createdBy: 'player-1',
+        bestOf: 1,
+        players: const [
+          MatchParticipant(
+            slot: 0,
+            displayName: 'Alex',
+            isGuest: false,
+            userId: 'player-1',
+          ),
+          MatchParticipant(
+            slot: 1,
+            displayName: 'Sam',
+            isGuest: false,
+            userId: 'player-2',
+          ),
+        ],
+      );
+      final scored = (await repository.commit(
+        started,
+        const PotMultipleReds([
+          PotAnnotation.intentional,
+          PotAnnotation.fluke,
+          PotAnnotation.intentional,
+        ]),
+      )).match!;
+      expect(scored.events, hasLength(1));
+      expect(scored.events.single.pointsAwarded, 3);
+      expect(scored.state.frame.reds, 12);
+      expect(scored.state.frame.currentBreak, 3);
+      expect(scored.state.frame.striker, 0);
+      final decoded = actionFromJson(
+        actionToJson(scored.events.single.action),
+      ) as PotMultipleReds;
+      expect(decoded.annotations, [
+        PotAnnotation.intentional,
+        PotAnnotation.fluke,
+        PotAnnotation.intentional,
+      ]);
+      final stats = PlayerStatistics.fromMatches([scored], 'user:player-1');
+      expect(stats.pots, 3);
+      expect(stats.recordedAttempts, 1);
+      expect(stats.pointsScored, 3);
+      final undone = (await repository.undo(scored)).match!;
+      expect(undone.state.frame.scores, [0, 0]);
+      expect(undone.state.frame.reds, 15);
+      expect(undone.events.first.action, isA<PotMultipleReds>());
+      expect(MatchBook.replay(undone.bestOf, undone.events).frame.reds, 15);
+    },
+  );
+
   test('statistics and head-to-head come from recorded events', () async {
     final repository = MemoryMatchRepository(
       clock: () => DateTime.utc(2026, 12, 2, 12),
@@ -97,16 +313,37 @@ void main() {
       createdBy: 'player-1',
       bestOf: 1,
       players: const [
-        MatchParticipant(slot: 0, displayName: 'Alex', isGuest: false, userId: 'player-1'),
-        MatchParticipant(slot: 1, displayName: 'Sam', isGuest: false, userId: 'player-2'),
+        MatchParticipant(
+          slot: 0,
+          displayName: 'Alex',
+          isGuest: false,
+          userId: 'player-1',
+        ),
+        MatchParticipant(
+          slot: 1,
+          displayName: 'Sam',
+          isGuest: false,
+          userId: 'player-2',
+        ),
       ],
     );
     var match = first;
-    final potted = await repository.commit(match, const PotBall(SnookerBall.red), shotDurationMs: 2000);
+    final potted = await repository.commit(
+      match,
+      const PotBall(SnookerBall.red),
+      shotDurationMs: 2000,
+    );
     match = potted.match!;
-    final safety = await repository.commit(match, const SafetyShot(), shotDurationMs: 1000);
+    final safety = await repository.commit(
+      match,
+      const SafetyShot(),
+      shotDurationMs: 1000,
+    );
     match = safety.match!;
-    final foul = await repository.commit(match, const DeclareFoul(kind: FoulKind.inOff));
+    final foul = await repository.commit(
+      match,
+      const DeclareFoul(kind: FoulKind.inOff),
+    );
     match = foul.match!;
     final done = await repository.commit(match, const ConcedeFrame(slot: 1));
     match = done.match!;
@@ -141,7 +378,12 @@ void main() {
   test('the signed-in profile can be found by search', () async {
     final repository = MemoryMatchRepository();
     await repository.ensureProfile(
-      const PlayerAccount(id: 'player-9', email: 'sam@potiq.app', displayName: 'Sam Cue', username: 'sam_cue'),
+      const PlayerAccount(
+        id: 'player-9',
+        email: 'sam@potiq.app',
+        displayName: 'Sam Cue',
+        username: 'sam_cue',
+      ),
     );
     final found = await repository.searchPlayers('sam');
     expect(found.single.id, 'player-9');

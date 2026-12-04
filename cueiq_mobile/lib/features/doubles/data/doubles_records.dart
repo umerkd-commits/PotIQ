@@ -19,7 +19,9 @@ class DoublesPlayer {
   final String? userId;
   final String? guestId;
 
-  String get identityKey => !isGuest && userId != null ? 'user:$userId' : 'guest:${guestId ?? displayName.toLowerCase()}';
+  String get identityKey => !isGuest && userId != null
+      ? 'user:$userId'
+      : 'guest:${guestId ?? displayName.toLowerCase()}';
 }
 
 class DoublesEvent {
@@ -83,9 +85,11 @@ class DoublesMatchRecord {
   final List<DoublesEvent> events;
   final Map<int, String> frameIds;
 
-  String frameIdFor(int frameNumber) => frameIds[frameNumber] ?? frameIds.values.last;
+  String frameIdFor(int frameNumber) =>
+      frameIds[frameNumber] ?? frameIds.values.last;
 
-  DoublesPlayer player(int slot) => players.firstWhere((player) => player.slot == slot);
+  DoublesPlayer player(int slot) =>
+      players.firstWhere((player) => player.slot == slot);
 
   String title() {
     return '${player(0).displayName} & ${player(2).displayName} v ${player(1).displayName} & ${player(3).displayName}';
@@ -95,7 +99,8 @@ class DoublesMatchRecord {
 class DoublesCommit {
   const DoublesCommit._({this.match, this.error, this.notice});
 
-  const DoublesCommit.ok(DoublesMatchRecord match, {String? notice}) : this._(match: match, notice: notice);
+  const DoublesCommit.ok(DoublesMatchRecord match, {String? notice})
+    : this._(match: match, notice: notice);
 
   const DoublesCommit.rejected(String error) : this._(error: error);
 
@@ -123,7 +128,8 @@ class DoublesBook {
     required String frameId,
     required DateTime startedAt,
   }) {
-    if (players.length != 4 || players.map((player) => player.slot).toSet().length != 4) {
+    if (players.length != 4 ||
+        players.map((player) => player.slot).toSet().length != 4) {
       throw ArgumentError('Doubles needs four players in slots 0 to 3.');
     }
     return DoublesMatchRecord(
@@ -139,32 +145,49 @@ class DoublesBook {
     );
   }
 
-  static DoublesCommit commit(DoublesMatchRecord match, SnookerAction action, {DateTime? now}) {
-    final applied = apply(match.state, action);
+  static DoublesCommit commit(
+    DoublesMatchRecord match,
+    SnookerAction action, {
+    DateTime? now,
+  }) {
+    if (action is MarkBreakOff) {
+      final validation = _breakOffError(match, action);
+      if (validation != null) {
+        return DoublesCommit.rejected(validation);
+      }
+    }
+    final recordedAction = _annotateFluke(match.state.frame, action);
+    final applied = apply(match.state, recordedAction);
     if (applied is DoublesApplyRejected) {
       return DoublesCommit.rejected(applied.reason);
     }
     final nextState = (applied as DoublesApplyOk).state;
     final before = match.state;
     final striker = before.frame.striker;
-    final participant = match.player(striker);
+    final eventPlayerSlot = recordedAction is MarkBreakOff
+        ? match.events
+              .firstWhere((event) => event.id == recordedAction.openingEventId)
+              .playerSlot!
+        : striker;
+    final participant = match.player(eventPlayerSlot);
     final event = DoublesEvent(
       id: newEntityId(),
       matchId: match.id,
       frameId: match.frameIdFor(before.frameNumber),
       frameNumber: before.frameNumber,
       eventIndex: match.events.length,
-      type: actionToJson(action)['type']! as String,
-      action: action,
+      type: actionToJson(recordedAction)['type']! as String,
+      action: recordedAction,
       createdAt: now ?? DateTime.now().toUtc(),
-      playerSlot: striker,
+      playerSlot: eventPlayerSlot,
       userId: participant.isGuest ? null : participant.userId,
       guestPlayerId: participant.isGuest ? participant.guestId : null,
       pointsAwarded: _points(before, nextState).points,
       awardedToTeam: _points(before, nextState).team,
     );
     final frameIds = Map<int, String>.from(match.frameIds);
-    if (nextState.frameNumber != before.frameNumber && !frameIds.containsKey(nextState.frameNumber)) {
+    if (nextState.frameNumber != before.frameNumber &&
+        !frameIds.containsKey(nextState.frameNumber)) {
       frameIds[nextState.frameNumber] = newEntityId();
     }
     return DoublesCommit.ok(
@@ -175,7 +198,9 @@ class DoublesBook {
         bestOf: match.bestOf,
         players: match.players,
         startedAt: match.startedAt,
-        endedAt: nextState.matchOver ? (now ?? DateTime.now().toUtc()) : match.endedAt,
+        endedAt: nextState.matchOver
+            ? (now ?? DateTime.now().toUtc())
+            : match.endedAt,
         state: nextState,
         events: [...match.events, event],
         frameIds: frameIds,
@@ -224,7 +249,11 @@ class DoublesBook {
     );
   }
 
-  static DoublesMatch replay(DoublesMode mode, int bestOf, List<DoublesEvent> events) {
+  static DoublesMatch replay(
+    DoublesMode mode,
+    int bestOf,
+    List<DoublesEvent> events,
+  ) {
     final undone = _undoneIds(events);
     var state = DoublesMatch.start(mode: mode, bestOf: bestOf);
     for (final event in events) {
@@ -233,7 +262,11 @@ class DoublesBook {
       }
       final applied = apply(state, event.action);
       if (applied is! DoublesApplyOk) {
-        throw StateError(applied is DoublesApplyRejected ? applied.reason : 'Could not replay the doubles match.');
+        throw StateError(
+          applied is DoublesApplyRejected
+              ? applied.reason
+              : 'Could not replay the doubles match.',
+        );
       }
       state = applied.state;
     }
@@ -241,16 +274,74 @@ class DoublesBook {
   }
 
   static Set<String> _undoneIds(List<DoublesEvent> events) {
-    return {for (final event in events) if (event.undoesEventId != null) event.undoesEventId!};
+    return {
+      for (final event in events)
+        if (event.undoesEventId != null) event.undoesEventId!,
+    };
   }
 
-  static ({int points, int? team}) _points(DoublesMatch before, DoublesMatch after) {
-    final scores = after.frameNumber == before.frameNumber ? after.frame.scores : after.completedFrames.last.scores;
+  static SnookerAction _annotateFluke(
+    DoublesFrame frame,
+    SnookerAction action,
+  ) {
+    if (!frame.flukeArmed) {
+      return action;
+    }
+    if (action case PotBall(:final ball, :final alsoPottedBallOn)) {
+      return PotBall(ball, alsoPottedBallOn: alsoPottedBallOn, isFluke: true);
+    }
+    if (action case PotMultipleReds(:final annotations)) {
+      if (annotations.any((annotation) => annotation == PotAnnotation.fluke)) {
+        return action;
+      }
+      return PotMultipleReds([PotAnnotation.fluke, ...annotations.skip(1)]);
+    }
+    return action;
+  }
+
+  static String? _breakOffError(DoublesMatchRecord match, MarkBreakOff action) {
+    final undone = _undoneIds(match.events);
+    if (match.events.any(
+      (event) => event.action is MarkBreakOff && !undone.contains(event.id),
+    )) {
+      return 'The opening break-off is already marked.';
+    }
+    final shots = match.events
+        .where(
+          (event) =>
+              !undone.contains(event.id) && _isPhysicalShot(event.action),
+        )
+        .toList();
+    if (shots.length != 1 ||
+        shots.single.id != action.openingEventId ||
+        shots.single.playerSlot == null) {
+      return 'Break-off can only mark the opening player’s first physical shot.';
+    }
+    return null;
+  }
+
+  static bool _isPhysicalShot(SnookerAction action) =>
+      action is PotBall ||
+      action is PotMultipleReds ||
+      action is SafetyShot ||
+      action is MissedPot ||
+      action is DeclareFoul ||
+      action is AccidentalMovement;
+
+  static ({int points, int? team}) _points(
+    DoublesMatch before,
+    DoublesMatch after,
+  ) {
+    final scores = after.frameNumber == before.frameNumber
+        ? after.frame.scores
+        : after.completedFrames.last.scores;
     final first = scores[0] - before.frame.scores[0];
     final second = scores[1] - before.frame.scores[1];
     if (first == 0 && second == 0) {
       return (points: 0, team: null);
     }
-    return first >= second ? (points: first, team: 0) : (points: second, team: 1);
+    return first >= second
+        ? (points: first, team: 0)
+        : (points: second, team: 1);
   }
 }

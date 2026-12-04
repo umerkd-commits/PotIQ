@@ -13,7 +13,11 @@ import 'ball_style.dart';
 import 'player_avatar.dart';
 
 class LiveMatchScreen extends StatefulWidget {
-  const LiveMatchScreen({super.key, required this.match, required this.repository});
+  const LiveMatchScreen({
+    super.key,
+    required this.match,
+    required this.repository,
+  });
 
   final SnookerMatch match;
   final MatchRepository repository;
@@ -47,7 +51,11 @@ class _LiveMatchScreenState extends State<LiveMatchScreen> {
   Widget build(BuildContext context) {
     final state = _match.state;
     final frame = state.frame;
-    final locked = _busy || state.matchOver || frame.pending != RefereeDecision.none || frame.frameOver;
+    final locked =
+        _busy ||
+        state.matchOver ||
+        frame.pending != RefereeDecision.none ||
+        frame.frameOver;
     return Scaffold(
       appBar: AppBar(
         title: Text('Best of ${state.bestOf}'),
@@ -66,7 +74,10 @@ class _LiveMatchScreenState extends State<LiveMatchScreen> {
           if (_error != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: Text(_error!, style: const TextStyle(color: PotiqColors.danger)),
+              child: Text(
+                _error!,
+                style: const TextStyle(color: PotiqColors.danger),
+              ),
             ),
           Expanded(
             child: ListView(
@@ -87,16 +98,60 @@ class _LiveMatchScreenState extends State<LiveMatchScreen> {
                 ExpansionTile(
                   title: const Text('Special actions'),
                   children: [
-                    _special('Touching ball', () => _pickBall('Which ball is the cue ball touching?', (ball) {
-                      _commit(DeclareTouchingBall(ball));
-                    })),
+                    _special(
+                      frame.flukeArmed
+                          ? 'Cancel Fluke marker'
+                          : 'Fluke next pot',
+                      () => _commit(SetFlukeMarker(!frame.flukeArmed)),
+                    ),
+                    if (frame.reds >= 2 &&
+                        !frame.awaitingColour &&
+                        !frame.coloursPhase)
+                      _special('Multiple reds on one shot', _multipleReds),
+                    if (frame.pending == RefereeDecision.none &&
+                        !_breakOffMarked)
+                      if (_openingShot case final opening?)
+                        _special(
+                          'Mark opening break-off · ${_match.player(opening.playerSlot!).displayName}',
+                          () => _commit(MarkBreakOff(opening.id)),
+                        ),
+                    _special(
+                      'Touching ball',
+                      () => _pickBall('Which ball is the cue ball touching?', (
+                        ball,
+                      ) {
+                        _commit(DeclareTouchingBall(ball));
+                      }),
+                    ),
                     _special('Accidental movement', _accidental),
-                    _special('Push stroke', () => _commit(const DeclareFoul(kind: FoulKind.pushStroke))),
-                    _special('Double hit', () => _commit(const DeclareFoul(kind: FoulKind.doubleHit))),
-                    _special('Jump shot', () => _commit(const DeclareFoul(kind: FoulKind.jumpShot))),
-                    _special('Ball forced off the table', () => _openFoul(FoulKind.ballOffTable)),
-                    _special('Wrong ball played', () => _openFoul(FoulKind.wrongBall)),
-                    _special('Played out of turn', () => _commit(const DeclareFoul(kind: FoulKind.playedOutOfTurn))),
+                    _special(
+                      'Push stroke',
+                      () =>
+                          _commit(const DeclareFoul(kind: FoulKind.pushStroke)),
+                    ),
+                    _special(
+                      'Double hit',
+                      () =>
+                          _commit(const DeclareFoul(kind: FoulKind.doubleHit)),
+                    ),
+                    _special(
+                      'Jump shot',
+                      () => _commit(const DeclareFoul(kind: FoulKind.jumpShot)),
+                    ),
+                    _special(
+                      'Ball forced off the table',
+                      () => _openFoul(FoulKind.ballOffTable),
+                    ),
+                    _special(
+                      'Wrong ball played',
+                      () => _openFoul(FoulKind.wrongBall),
+                    ),
+                    _special(
+                      'Played out of turn',
+                      () => _commit(
+                        const DeclareFoul(kind: FoulKind.playedOutOfTurn),
+                      ),
+                    ),
                     _special('Stalemate and re-rack', _stalemate),
                     _special('Concede frame', _concede),
                   ],
@@ -113,7 +168,7 @@ class _LiveMatchScreenState extends State<LiveMatchScreen> {
                   BallButton(
                     key: Key('ball-${ball.name}'),
                     ball: ball,
-                    enabled: !locked,
+                    enabled: !locked && SnookerEngine.canPot(frame, ball),
                     onPressed: () => _pot(ball),
                   ),
               ],
@@ -123,7 +178,12 @@ class _LiveMatchScreenState extends State<LiveMatchScreen> {
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
               child: TextButton(
-                onPressed: locked ? null : () => _pot(frame.nominated ?? SnookerBall.yellow, both: true),
+                onPressed: locked
+                    ? null
+                    : () => _pot(
+                        frame.nominated ?? SnookerBall.yellow,
+                        both: true,
+                      ),
                 child: const Text('Free ball and ball on both potted'),
               ),
             ),
@@ -139,7 +199,9 @@ class _LiveMatchScreenState extends State<LiveMatchScreen> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: OutlinedButton(
-                        onPressed: locked ? null : () => _openFoul(FoulKind.failedToHitBallOn),
+                        onPressed: locked
+                            ? null
+                            : () => _openFoul(FoulKind.failedToHitBallOn),
                         child: const Text('Foul'),
                       ),
                     ),
@@ -150,7 +212,12 @@ class _LiveMatchScreenState extends State<LiveMatchScreen> {
                   children: [
                     Expanded(
                       child: OutlinedButton(
-                        onPressed: locked ? null : () => _openFoul(FoulKind.failedToHitBallOn, andMiss: true),
+                        onPressed: locked
+                            ? null
+                            : () => _openFoul(
+                                FoulKind.failedToHitBallOn,
+                                andMiss: true,
+                              ),
                         child: const Text('Foul and Miss'),
                       ),
                     ),
@@ -173,16 +240,126 @@ class _LiveMatchScreenState extends State<LiveMatchScreen> {
 
   Widget _action(String label, SnookerAction action, bool locked) {
     return Expanded(
-      child: OutlinedButton(onPressed: locked ? null : () => _commit(action), child: Text(label)),
+      child: OutlinedButton(
+        onPressed: locked ? null : () => _commit(action),
+        child: Text(label),
+      ),
     );
   }
 
   Widget _special(String label, VoidCallback onTap) {
-    return ListTile(title: Text(label), onTap: _busy || _match.state.matchOver ? null : onTap);
+    return ListTile(
+      title: Text(label),
+      onTap: _busy || _match.state.matchOver ? null : onTap,
+    );
   }
 
   Future<void> _pot(SnookerBall ball, {bool both = false}) {
     return _commit(PotBall(ball, alsoPottedBallOn: both));
+  }
+
+  StoredEvent? get _openingShot {
+    final undone = {
+      for (final event in _match.events)
+        if (event.undoesEventId != null) event.undoesEventId!,
+    };
+    final shots = _match.events
+        .where(
+          (event) =>
+              !undone.contains(event.id) && _isPhysicalShot(event.action),
+        )
+        .toList();
+    return shots.length == 1 ? shots.single : null;
+  }
+
+  bool get _breakOffMarked {
+    final undone = {
+      for (final event in _match.events)
+        if (event.undoesEventId != null) event.undoesEventId!,
+    };
+    return _match.events.any(
+      (event) => event.action is MarkBreakOff && !undone.contains(event.id),
+    );
+  }
+
+  bool _isPhysicalShot(SnookerAction action) =>
+      action is PotBall ||
+      action is PotMultipleReds ||
+      action is SafetyShot ||
+      action is MissedPot ||
+      action is DeclareFoul ||
+      action is AccidentalMovement;
+
+  Future<void> _multipleReds() async {
+    final maxReds = _match.state.frame.reds;
+    final initiallyFluked = _match.state.frame.flukeArmed ? <int>{0} : <int>{};
+    final annotations = await showDialog<List<PotAnnotation>>(
+      context: context,
+      builder: (context) {
+        var count = 2;
+        final fluked = Set<int>.from(initiallyFluked);
+        return StatefulBuilder(
+          builder: (context, setDialogState) => AlertDialog(
+            title: const Text('Reds potted on one shot'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButton<int>(
+                  value: count,
+                  isExpanded: true,
+                  items: [
+                    for (var value = 2; value <= maxReds; value++)
+                      DropdownMenuItem(
+                        value: value,
+                        child: Text('$value reds'),
+                      ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) {
+                      setDialogState(() {
+                        count = value;
+                        fluked.removeWhere((index) => index >= count);
+                      });
+                    }
+                  },
+                ),
+                for (var index = 0; index < count; index++)
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text('Red ${index + 1} was a fluke'),
+                    value: fluked.contains(index),
+                    onChanged: (value) => setDialogState(() {
+                      if (value == true) {
+                        fluked.add(index);
+                      } else {
+                        fluked.remove(index);
+                      }
+                    }),
+                  ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, [
+                  for (var index = 0; index < count; index++)
+                    fluked.contains(index)
+                        ? PotAnnotation.fluke
+                        : PotAnnotation.intentional,
+                ]),
+                child: const Text('Record one shot'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    if (annotations != null) {
+      await _commit(PotMultipleReds(annotations));
+    }
   }
 
   Future<void> _commit(SnookerAction action) async {
@@ -191,9 +368,15 @@ class _LiveMatchScreenState extends State<LiveMatchScreen> {
       _error = null;
     });
     final started = _shotStarted;
-    final duration = started == null ? null : DateTime.now().difference(started).inMilliseconds;
+    final duration = started == null
+        ? null
+        : DateTime.now().difference(started).inMilliseconds;
     try {
-      final result = await widget.repository.commit(_match, action, shotDurationMs: duration);
+      final result = await widget.repository.commit(
+        _match,
+        action,
+        shotDurationMs: duration,
+      );
       if (!mounted) {
         return;
       }
@@ -260,7 +443,10 @@ class _LiveMatchScreenState extends State<LiveMatchScreen> {
     }
   }
 
-  Future<void> _pickBall(String title, ValueChanged<SnookerBall> onPicked) async {
+  Future<void> _pickBall(
+    String title,
+    ValueChanged<SnookerBall> onPicked,
+  ) async {
     final ball = await showModalBottomSheet<SnookerBall>(
       context: context,
       builder: (context) => SafeArea(
@@ -272,7 +458,10 @@ class _LiveMatchScreenState extends State<LiveMatchScreen> {
               spacing: 8,
               children: [
                 for (final ball in SnookerBall.values)
-                  BallButton(ball: ball, onPressed: () => Navigator.pop(context, ball)),
+                  BallButton(
+                    ball: ball,
+                    onPressed: () => Navigator.pop(context, ball),
+                  ),
               ],
             ),
             const SizedBox(height: 16),
@@ -294,8 +483,14 @@ class _LiveMatchScreenState extends State<LiveMatchScreen> {
           'Replace the balls and continue, or call a foul if the referee awards one.',
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Replace and continue')),
-          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Call a foul')),
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Replace and continue'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Call a foul'),
+          ),
         ],
       ),
     );
@@ -320,8 +515,14 @@ class _LiveMatchScreenState extends State<LiveMatchScreen> {
           'Both players must agree the position is a stalemate. The scores stay, and the original breaker starts again.',
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Re-rack')),
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Re-rack'),
+          ),
         ],
       ),
     );
@@ -335,7 +536,9 @@ class _LiveMatchScreenState extends State<LiveMatchScreen> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Concede this frame'),
-        content: const Text('The other player wins the frame. The scores already recorded stay in the history.'),
+        content: const Text(
+          'The other player wins the frame. The scores already recorded stay in the history.',
+        ),
         actions: [
           for (final player in _match.players)
             TextButton(
@@ -368,7 +571,13 @@ class _Scoreboard extends StatelessWidget {
           Row(
             children: [
               for (final slot in [0, 1])
-                Expanded(child: _PlayerScore(match: match, slot: slot, active: frame.striker == slot && !state.matchOver)),
+                Expanded(
+                  child: _PlayerScore(
+                    match: match,
+                    slot: slot,
+                    active: frame.striker == slot && !state.matchOver,
+                  ),
+                ),
             ],
           ),
           const SizedBox(height: 8),
@@ -398,7 +607,11 @@ class _Scoreboard extends StatelessWidget {
 }
 
 class _PlayerScore extends StatelessWidget {
-  const _PlayerScore({required this.match, required this.slot, required this.active});
+  const _PlayerScore({
+    required this.match,
+    required this.slot,
+    required this.active,
+  });
 
   final SnookerMatch match;
   final int slot;
@@ -415,16 +628,31 @@ class _PlayerScore extends StatelessWidget {
       decoration: BoxDecoration(
         color: active ? PotiqColors.emeraldSoft : PotiqColors.surfaceRaised,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: active ? PotiqColors.emerald : PotiqColors.borderSubtle),
+        border: Border.all(
+          color: active ? PotiqColors.emerald : PotiqColors.borderSubtle,
+        ),
       ),
       child: Column(
         children: [
-          PlayerAvatar(name: player.displayName, imageUrl: player.avatarUrl, guest: player.isGuest, radius: 18),
+          PlayerAvatar(
+            name: player.displayName,
+            imageUrl: player.avatarUrl,
+            guest: player.isGuest,
+            radius: 18,
+          ),
           const SizedBox(height: 6),
-          Text(player.displayName, maxLines: 1, overflow: TextOverflow.ellipsis),
+          Text(
+            player.displayName,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
           Text('$score', style: Theme.of(context).textTheme.headlineMedium),
           Text('Frames $frames', style: Theme.of(context).textTheme.bodyMedium),
-          if (active) const Text('At the table', style: TextStyle(color: PotiqColors.emerald)),
+          if (active)
+            const Text(
+              'At the table',
+              style: TextStyle(color: PotiqColors.emerald),
+            ),
         ],
       ),
     );
@@ -442,7 +670,10 @@ class _StatGrid extends StatelessWidget {
     final frame = state.frame;
     final remaining = SnookerEngine.pointsRemaining(frame);
     final deficit = (frame.scores[0] - frame.scores[1]).abs();
-    final trailingNeedsSnookers = !state.matchOver && deficit > remaining && frame.scores[0] != frame.scores[1];
+    final trailingNeedsSnookers =
+        !state.matchOver &&
+        deficit > remaining &&
+        frame.scores[0] != frame.scores[1];
     final average = state.averageBreak;
     final cells = [
       'Points left $remaining',
@@ -485,25 +716,49 @@ class _DecisionPanel extends StatelessWidget {
     final frame = match.state.frame;
     return switch (frame.pending) {
       RefereeDecision.missResolution => _card(context, 'Foul and a miss', [
-        _button('Opponent plays', const ResolveMiss(MissChoice.opponentPlaysLie)),
-        _button('Striker plays again', const ResolveMiss(MissChoice.strikerPlaysAgain)),
-        _button('Replace balls', const ResolveMiss(MissChoice.replaceAndStrikerPlaysAgain)),
+        _button(
+          'Opponent plays',
+          const ResolveMiss(MissChoice.opponentPlaysLie),
+        ),
+        _button(
+          'Striker plays again',
+          const ResolveMiss(MissChoice.strikerPlaysAgain),
+        ),
+        _button(
+          'Replace balls',
+          const ResolveMiss(MissChoice.replaceAndStrikerPlaysAgain),
+        ),
       ]),
-      RefereeDecision.freeBall => _card(context, 'Is the incoming player awarded a free ball?', [
-        _button('No free ball', const DecideFreeBall(awarded: false)),
-        _button('Award free ball', const DecideFreeBall(awarded: true)),
-      ]),
-      RefereeDecision.nominateFreeBall => _card(context, 'Nominate the free ball', [
-        for (final ball in colourSequence)
-          Padding(
-            padding: const EdgeInsets.only(right: 8, bottom: 8),
-            child: BallButton(ball: ball, onPressed: () => onAction(NominateFreeBall(ball))),
-          ),
-      ]),
-      RefereeDecision.respottedStriker => _card(context, 'Scores are level. Who plays the re-spotted black?', [
-        for (final player in match.players)
-          _button(player.displayName, ChooseRespottedStriker(player.slot)),
-      ]),
+      RefereeDecision.freeBall => _card(
+        context,
+        'Is the incoming player awarded a free ball?',
+        [
+          _button('No free ball', const DecideFreeBall(awarded: false)),
+          _button('Award free ball', const DecideFreeBall(awarded: true)),
+        ],
+      ),
+      RefereeDecision.nominateFreeBall => _card(
+        context,
+        'Nominate the free ball',
+        [
+          for (final ball in colourSequence)
+            Padding(
+              padding: const EdgeInsets.only(right: 8, bottom: 8),
+              child: BallButton(
+                ball: ball,
+                onPressed: () => onAction(NominateFreeBall(ball)),
+              ),
+            ),
+        ],
+      ),
+      RefereeDecision.respottedStriker => _card(
+        context,
+        'Scores are level. Who plays the re-spotted black?',
+        [
+          for (final player in match.players)
+            _button(player.displayName, ChooseRespottedStriker(player.slot)),
+        ],
+      ),
       RefereeDecision.none => const SizedBox.shrink(),
     };
   }
@@ -528,13 +783,20 @@ class _DecisionPanel extends StatelessWidget {
   Widget _button(String label, SnookerAction action) {
     return Padding(
       padding: const EdgeInsets.only(right: 8, bottom: 8),
-      child: FilledButton(onPressed: () => onAction(action), child: Text(label)),
+      child: FilledButton(
+        onPressed: () => onAction(action),
+        child: Text(label),
+      ),
     );
   }
 }
 
 class _ShotTimer extends StatelessWidget {
-  const _ShotTimer({required this.running, required this.onStart, required this.onStop});
+  const _ShotTimer({
+    required this.running,
+    required this.onStart,
+    required this.onStop,
+  });
 
   final bool running;
   final VoidCallback onStart;
@@ -545,7 +807,10 @@ class _ShotTimer extends StatelessWidget {
     return Row(
       children: [
         const Expanded(child: Text('Shot timer')),
-        TextButton(onPressed: running ? onStop : onStart, child: Text(running ? 'Stop timer' : 'Start timer')),
+        TextButton(
+          onPressed: running ? onStop : onStart,
+          child: Text(running ? 'Stop timer' : 'Start timer'),
+        ),
       ],
     );
   }
@@ -576,9 +841,14 @@ class _FoulSheetState extends State<_FoulSheet> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(widget.andMiss ? 'Foul and a miss' : 'Foul', style: Theme.of(context).textTheme.titleLarge),
+            Text(
+              widget.andMiss ? 'Foul and a miss' : 'Foul',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
             const SizedBox(height: 8),
-            const Text('The penalty is at least 4, or the value of the ball on or the ball involved when that is higher.'),
+            const Text(
+              'The penalty is at least 4, or the value of the ball on or the ball involved when that is higher.',
+            ),
             const SizedBox(height: 12),
             Wrap(
               spacing: 8,
@@ -606,7 +876,8 @@ class _FoulSheetState extends State<_FoulSheet> {
                   FilterChip(
                     label: Text(ball.label),
                     selected: _involved == ball,
-                    onSelected: (selected) => setState(() => _involved = selected ? ball : null),
+                    onSelected: (selected) =>
+                        setState(() => _involved = selected ? ball : null),
                   ),
               ],
             ),

@@ -6,12 +6,43 @@ sealed class SnookerAction {
 }
 
 class PotBall extends SnookerAction {
-  const PotBall(this.ball, {this.alsoPottedBallOn = false});
+  const PotBall(
+    this.ball, {
+    this.alsoPottedBallOn = false,
+    this.isFluke = false,
+  });
 
   final SnookerBall ball;
 
   /// True when a nominated free ball and the actual ball on were both potted.
   final bool alsoPottedBallOn;
+
+  /// Audit annotation only; it never changes the scoring transition.
+  final bool isFluke;
+}
+
+enum PotAnnotation { intentional, fluke }
+
+/// Several reds potted on one physical stroke. One action/event represents the
+/// shot; the list preserves the scorer's annotation for each individual red.
+class PotMultipleReds extends SnookerAction {
+  const PotMultipleReds(this.annotations);
+
+  final List<PotAnnotation> annotations;
+}
+
+/// Records the scorer's fluke marker. A later accepted non-pot action clears it.
+class SetFlukeMarker extends SnookerAction {
+  const SetFlukeMarker(this.enabled);
+
+  final bool enabled;
+}
+
+/// Marks the already-recorded first physical shot as the opening break-off.
+class MarkBreakOff extends SnookerAction {
+  const MarkBreakOff(this.openingEventId);
+
+  final String openingEventId;
 }
 
 class SafetyShot extends SnookerAction {
@@ -114,4 +145,10 @@ class ChooseRespottedStriker extends SnookerAction {
   final int slot;
 }
 
-enum RefereeDecision { none, missResolution, freeBall, nominateFreeBall, respottedStriker }
+enum RefereeDecision {
+  none,
+  missResolution,
+  freeBall,
+  nominateFreeBall,
+  respottedStriker,
+}

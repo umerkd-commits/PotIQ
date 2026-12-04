@@ -40,12 +40,17 @@ class PlayerStatistics {
   final double? averageShotMs;
   final Duration playedDuration;
 
-  double? get winPercentage => matchesPlayed == 0 ? null : matchesWon / matchesPlayed;
+  double? get winPercentage =>
+      matchesPlayed == 0 ? null : matchesWon / matchesPlayed;
 
   /// Pots divided by recorded strokes. Null until a stroke has been recorded.
-  double? get recordedPotRate => recordedAttempts == 0 ? null : pots / recordedAttempts;
+  double? get recordedPotRate =>
+      recordedAttempts == 0 ? null : pots / recordedAttempts;
 
-  static PlayerStatistics fromMatches(List<SnookerMatch> matches, String identityKey) {
+  static PlayerStatistics fromMatches(
+    List<SnookerMatch> matches,
+    String identityKey,
+  ) {
     var played = 0;
     var won = 0;
     var lost = 0;
@@ -90,17 +95,27 @@ class PlayerStatistics {
           }
         }
       }
-      if (match.state.frame.striker == slot && match.state.frame.currentBreak > highest) {
+      if (match.state.frame.striker == slot &&
+          match.state.frame.currentBreak > highest) {
         highest = match.state.frame.currentBreak;
       }
-      final undone = {for (final event in match.events) if (event.undoesEventId != null) event.undoesEventId!};
+      final undone = {
+        for (final event in match.events)
+          if (event.undoesEventId != null) event.undoesEventId!,
+      };
       for (final event in match.events) {
-        if (event.isUndo || undone.contains(event.id) || event.playerSlot != slot) {
+        if (event.isUndo ||
+            undone.contains(event.id) ||
+            event.playerSlot != slot) {
           continue;
         }
         final action = event.action;
         if (action is PotBall) {
           pots += 1;
+          attempts += 1;
+          points += event.pointsAwarded;
+        } else if (action is PotMultipleReds) {
+          pots += action.annotations.length;
           attempts += 1;
           points += event.pointsAwarded;
         } else if (action is SafetyShot) {
@@ -160,7 +175,11 @@ class HeadToHead {
   final int framesForFirst;
   final int framesForSecond;
 
-  static HeadToHead between(List<SnookerMatch> matches, String firstKey, String secondKey) {
+  static HeadToHead between(
+    List<SnookerMatch> matches,
+    String firstKey,
+    String secondKey,
+  ) {
     var played = 0;
     var firstWins = 0;
     var secondWins = 0;
@@ -194,7 +213,8 @@ class HeadToHead {
 int? _slot(SnookerMatch match, String identityKey) {
   for (final player in match.players) {
     if (player.identityKey == identityKey ||
-        (player.isGuest && identityKey == 'name:${player.displayName.trim().toLowerCase()}')) {
+        (player.isGuest &&
+            identityKey == 'name:${player.displayName.trim().toLowerCase()}')) {
       return player.slot;
     }
   }

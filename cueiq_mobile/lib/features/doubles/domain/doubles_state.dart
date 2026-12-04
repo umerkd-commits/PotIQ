@@ -69,7 +69,11 @@ class DoublesRotation {
 }
 
 class DoublesBreak {
-  const DoublesBreak({required this.frameNumber, required this.playerSlot, required this.points});
+  const DoublesBreak({
+    required this.frameNumber,
+    required this.playerSlot,
+    required this.points,
+  });
 
   final int frameNumber;
   final int playerSlot;
@@ -108,6 +112,7 @@ class DoublesTableSnapshot {
     required this.touching,
     required this.freeBall,
     required this.nominated,
+    required this.flukeArmed,
   });
 
   final int reds;
@@ -122,6 +127,7 @@ class DoublesTableSnapshot {
   final SnookerBall? touching;
   final bool freeBall;
   final SnookerBall? nominated;
+  final bool flukeArmed;
 }
 
 class DoublesFrame {
@@ -143,6 +149,7 @@ class DoublesFrame {
     required this.touching,
     required this.freeBall,
     required this.nominated,
+    required this.flukeArmed,
     required this.pending,
     required this.frameOver,
     required this.frameWinner,
@@ -170,6 +177,7 @@ class DoublesFrame {
       touching: null,
       freeBall: false,
       nominated: null,
+      flukeArmed: false,
       pending: RefereeDecision.none,
       frameOver: false,
       frameWinner: null,
@@ -196,6 +204,7 @@ class DoublesFrame {
   final SnookerBall? touching;
   final bool freeBall;
   final SnookerBall? nominated;
+  final bool flukeArmed;
   final RefereeDecision pending;
   final bool frameOver;
   final int? frameWinner;
@@ -233,6 +242,7 @@ class DoublesFrame {
     bool? cueBallInHand,
     Object? touching = _keep,
     bool? freeBall,
+    bool? flukeArmed,
     Object? nominated = _keep,
     RefereeDecision? pending,
     bool? frameOver,
@@ -256,15 +266,28 @@ class DoublesFrame {
       currentBreak: currentBreak ?? this.currentBreak,
       frameHighestBreak: frameHighestBreak ?? this.frameHighestBreak,
       cueBallInHand: cueBallInHand ?? this.cueBallInHand,
-      touching: identical(touching, _keep) ? this.touching : touching as SnookerBall?,
+      touching: identical(touching, _keep)
+          ? this.touching
+          : touching as SnookerBall?,
       freeBall: freeBall ?? this.freeBall,
-      nominated: identical(nominated, _keep) ? this.nominated : nominated as SnookerBall?,
+      flukeArmed: flukeArmed ?? this.flukeArmed,
+      nominated: identical(nominated, _keep)
+          ? this.nominated
+          : nominated as SnookerBall?,
       pending: pending ?? this.pending,
       frameOver: frameOver ?? this.frameOver,
-      frameWinner: identical(frameWinner, _keep) ? this.frameWinner : frameWinner as int?,
-      endReason: identical(endReason, _keep) ? this.endReason : endReason as String?,
-      replaceFrom: identical(replaceFrom, _keep) ? this.replaceFrom : replaceFrom as DoublesTableSnapshot?,
-      offenderSlot: identical(offenderSlot, _keep) ? this.offenderSlot : offenderSlot as int?,
+      frameWinner: identical(frameWinner, _keep)
+          ? this.frameWinner
+          : frameWinner as int?,
+      endReason: identical(endReason, _keep)
+          ? this.endReason
+          : endReason as String?,
+      replaceFrom: identical(replaceFrom, _keep)
+          ? this.replaceFrom
+          : replaceFrom as DoublesTableSnapshot?,
+      offenderSlot: identical(offenderSlot, _keep)
+          ? this.offenderSlot
+          : offenderSlot as int?,
     );
   }
 
@@ -282,6 +305,7 @@ class DoublesFrame {
       touching: touching,
       freeBall: freeBall,
       nominated: nominated,
+      flukeArmed: flukeArmed,
     );
   }
 }
@@ -375,10 +399,16 @@ class DoublesMatch {
       breaks: breaks ?? this.breaks,
       contributions: contributions ?? this.contributions,
       highestBreaks: highestBreaks ?? this.highestBreaks,
-      lastBreak: identical(lastBreak, _keep) ? this.lastBreak : lastBreak as int?,
-      lastBreakPlayer: identical(lastBreakPlayer, _keep) ? this.lastBreakPlayer : lastBreakPlayer as int?,
+      lastBreak: identical(lastBreak, _keep)
+          ? this.lastBreak
+          : lastBreak as int?,
+      lastBreakPlayer: identical(lastBreakPlayer, _keep)
+          ? this.lastBreakPlayer
+          : lastBreakPlayer as int?,
       matchOver: matchOver ?? this.matchOver,
-      matchWinner: identical(matchWinner, _keep) ? this.matchWinner : matchWinner as int?,
+      matchWinner: identical(matchWinner, _keep)
+          ? this.matchWinner
+          : matchWinner as int?,
     );
   }
 }

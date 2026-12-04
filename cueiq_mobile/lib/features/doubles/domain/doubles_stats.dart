@@ -22,7 +22,10 @@ class DoublesStatistics {
   final int pots;
   final int fouls;
 
-  static DoublesStatistics fromMatches(List<DoublesMatchRecord> matches, String userId) {
+  static DoublesStatistics fromMatches(
+    List<DoublesMatchRecord> matches,
+    String userId,
+  ) {
     var played = 0;
     var won = 0;
     var frames = 0;
@@ -45,13 +48,20 @@ class DoublesStatistics {
       if (match.state.highestFor(slot) > highest) {
         highest = match.state.highestFor(slot);
       }
-      final undone = {for (final event in match.events) if (event.undoesEventId != null) event.undoesEventId!};
+      final undone = {
+        for (final event in match.events)
+          if (event.undoesEventId != null) event.undoesEventId!,
+      };
       for (final event in match.events) {
-        if (event.isUndo || undone.contains(event.id) || event.playerSlot != slot) {
+        if (event.isUndo ||
+            undone.contains(event.id) ||
+            event.playerSlot != slot) {
           continue;
         }
         if (event.action is PotBall) {
           pots += 1;
+        } else if (event.action case PotMultipleReds(:final annotations)) {
+          pots += annotations.length;
         }
         if (event.action is DeclareFoul) {
           fouls += 1;

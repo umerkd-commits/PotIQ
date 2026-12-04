@@ -17,15 +17,39 @@ class SnookerEngine {
     if (action is ConcedeFrame) {
       return _concede(match, action);
     }
+    if (action is SetFlukeMarker) {
+      if (match.frame.frameOver ||
+          match.frame.pending != RefereeDecision.none) {
+        return const ApplyRejected(
+          'Resolve the current frame decision before marking a fluke.',
+        );
+      }
+      return ApplyOk(
+        match.copy(frame: match.frame.copy(flukeArmed: action.enabled)),
+      );
+    }
+    if (action is MarkBreakOff) {
+      return ApplyOk(match);
+    }
+    if (match.frame.flukeArmed &&
+        action is! PotBall &&
+        action is! PotMultipleReds) {
+      match = match.copy(frame: match.frame.copy(flukeArmed: false));
+    }
     final pending = match.frame.pending;
     if (pending != RefereeDecision.none && !_resolves(pending, action)) {
-      return const ApplyRejected('Resolve the referee decision before the next shot.');
+      return const ApplyRejected(
+        'Resolve the referee decision before the next shot.',
+      );
     }
     if (match.frame.frameOver) {
       return const ApplyRejected('This frame is already complete.');
     }
     return switch (action) {
       PotBall() => _pot(match, action),
+      PotMultipleReds() => _potMultipleReds(match, action),
+      SetFlukeMarker() => ApplyOk(match),
+      MarkBreakOff() => ApplyOk(match),
       SafetyShot() => _plainVisitEnd(match),
       MissedPot() => _plainVisitEnd(match),
       DeclareFoul() => _foul(match, action),
@@ -50,7 +74,10 @@ class SnookerEngine {
     };
   }
 
-  static int foulPenalty({required int ballOnValue, required List<int> involved}) {
+  static int foulPenalty({
+    required int ballOnValue,
+    required List<int> involved,
+  }) {
     var penalty = ballOnValue < 4 ? 4 : ballOnValue;
     for (final value in involved) {
       if (value > penalty) {
@@ -108,6 +135,22 @@ class SnookerEngine {
     return 'Red';
   }
 
+  /// Whether the scorer's main pot button can accept [ball] in this state.
+  static bool canPot(FrameState frame, SnookerBall ball) {
+    if (frame.frameOver || frame.pending != RefereeDecision.none) {
+      return false;
+    }
+    if (!frame.freeBall) {
+      return _legalPotError(frame, ball) == null;
+    }
+    final nominated = frame.nominated;
+    if (nominated == null) {
+      return false;
+    }
+    final on = actualBallOn(frame);
+    return ball == nominated || (on != null && ball == on && ball != nominated);
+  }
+
   static int pointsRemaining(FrameState frame) {
     if (frame.frameOver || !frame.blackOnTable && frame.respottedBlack) {
       return 0;
@@ -117,7 +160,11 @@ class SnookerEngine {
     }
     if (frame.coloursPhase) {
       var total = 0;
-      for (var index = frame.nextColourIndex; index < colourSequence.length; index++) {
+      for (
+        var index = frame.nextColourIndex;
+        index < colourSequence.length;
+        index++
+      ) {
         total += colourSequence[index].points;
       }
       return total;
@@ -135,7 +182,9 @@ class SnookerEngine {
       return _potFreeBall(match, action);
     }
     if (action.alsoPottedBallOn) {
-      return const ApplyRejected('Potting both balls only applies to a free-ball shot.');
+      return const ApplyRejected(
+        'Potting both balls only applies to a free-ball shot.',
+      );
     }
     final error = _legalPotError(frame, action.ball);
     if (error != null) {
@@ -144,6 +193,40 @@ class SnookerEngine {
     final scored = _addPoints(frame, frame.striker, action.ball.points);
     final updated = _afterLegalPot(scored, action.ball);
     return ApplyOk(_maybeFinishAfterPot(match, updated, action.ball));
+  }
+
+  static ApplyResult _potMultipleReds(
+    MatchState match,
+    PotMultipleReds action,
+  ) {
+    final frame = match.frame;
+    final count = action.annotations.length;
+    if (frame.freeBall ||
+        frame.respottedBlack ||
+        frame.coloursPhase ||
+        frame.awaitingColour) {
+      return const ApplyRejected(
+        'Multiple reds can only be recorded when a red is on.',
+      );
+    }
+    if (count < 2) {
+      return const ApplyRejected('Select at least two reds for one shot.');
+    }
+    if (count > frame.reds) {
+      return const ApplyRejected('The shot cannot pot more reds than remain.');
+    }
+    final scored = _addPoints(frame, frame.striker, count);
+    return ApplyOk(
+      match.copy(
+        frame: scored.copy(
+          reds: frame.reds - count,
+          awaitingColour: true,
+          cueBallInHand: false,
+          touching: null,
+          flukeArmed: false,
+        ),
+      ),
+    );
   }
 
   static String? _legalPotError(FrameState frame, SnookerBall ball) {
@@ -176,13 +259,20 @@ class SnookerEngine {
   }
 
   static FrameState _afterLegalPot(FrameState frame, SnookerBall ball) {
-    var next = frame.copy(cueBallInHand: false, touching: null);
+    var next = frame.copy(
+      cueBallInHand: false,
+      touching: null,
+      flukeArmed: false,
+    );
     if (next.respottedBlack) {
       return next.copy(blackOnTable: false);
     }
     if (next.coloursPhase) {
       if (ball == SnookerBall.black) {
-        return next.copy(blackOnTable: false, nextColourIndex: colourSequence.length);
+        return next.copy(
+          blackOnTable: false,
+          nextColourIndex: colourSequence.length,
+        );
       }
       return next.copy(nextColourIndex: next.nextColourIndex + 1);
     }
@@ -204,7 +294,9 @@ class SnookerEngine {
       return const ApplyRejected('Nominate the free ball first.');
     }
     final pottedNominated = action.ball == nominated || action.alsoPottedBallOn;
-    final pottedOn = action.alsoPottedBallOn || (on != null && action.ball == on && action.ball != nominated);
+    final pottedOn =
+        action.alsoPottedBallOn ||
+        (on != null && action.ball == on && action.ball != nominated);
     if (on == null && action.ball != nominated) {
       return const ApplyRejected('Pot the nominated free ball.');
     }
@@ -213,7 +305,13 @@ class SnookerEngine {
     }
     final points = on?.points ?? nominated.points;
     var scored = _addPoints(frame, frame.striker, points);
-    scored = scored.copy(freeBall: false, nominated: null, cueBallInHand: false, touching: null);
+    scored = scored.copy(
+      freeBall: false,
+      nominated: null,
+      cueBallInHand: false,
+      touching: null,
+      flukeArmed: false,
+    );
     if (pottedOn && on == SnookerBall.red) {
       scored = scored.copy(reds: scored.reds - 1, awaitingColour: true);
     } else if (pottedOn && on != null && on.isColour && frame.coloursPhase) {
@@ -234,10 +332,16 @@ class SnookerEngine {
     return ApplyOk(_maybeFinishAfterPot(match, scored, on ?? nominated));
   }
 
-  static MatchState _maybeFinishAfterPot(MatchState match, FrameState frame, SnookerBall ball) {
+  static MatchState _maybeFinishAfterPot(
+    MatchState match,
+    FrameState frame,
+    SnookerBall ball,
+  ) {
     final blackFinished =
         (frame.respottedBlack && !frame.blackOnTable) ||
-        (ball == SnookerBall.black && frame.coloursPhase && !frame.blackOnTable);
+        (ball == SnookerBall.black &&
+            frame.coloursPhase &&
+            !frame.blackOnTable);
     if (!blackFinished) {
       return match.copy(frame: frame);
     }
@@ -269,6 +373,10 @@ class SnookerEngine {
       touching: null,
       freeBall: false,
       nominated: null,
+      flukeArmed: false,
+      // The next player is on a red after a missed/safety colour while reds
+      // remain. After the final red, any colour stays on for the clearance.
+      awaitingColour: closed.frame.awaitingColour && closed.frame.reds == 0,
     );
     return ApplyOk(closed.copy(frame: frame));
   }
@@ -278,7 +386,9 @@ class SnookerEngine {
       return const ApplyRejected('Select the ball that was played.');
     }
     if (action.kind == FoulKind.playedOutOfTurn && action.andMiss) {
-      return const ApplyRejected('Foul and a miss does not apply to a shot played out of turn.');
+      return const ApplyRejected(
+        'Foul and a miss does not apply to a shot played out of turn.',
+      );
     }
     final before = match.frame.snapshot();
     final striker = match.frame.striker;
@@ -290,9 +400,20 @@ class SnookerEngine {
       for (final ball in action.objectBallsOff) ball.points,
       for (final ball in action.ballsPotted) ball.points,
     ];
-    final penalty = foulPenalty(ballOnValue: ballOnValue(match.frame), involved: involved);
-    var frame = _addPoints(match.frame, receiver, penalty, countsAsBreak: false);
-    frame = _ballsLeaving(frame, [...action.objectBallsOff, ...action.ballsPotted]);
+    final penalty = foulPenalty(
+      ballOnValue: ballOnValue(match.frame),
+      involved: involved,
+    );
+    var frame = _addPoints(
+      match.frame,
+      receiver,
+      penalty,
+      countsAsBreak: false,
+    );
+    frame = _ballsLeaving(frame, [
+      ...action.objectBallsOff,
+      ...action.ballsPotted,
+    ]);
     final cueOff =
         action.cueBallOff ||
         action.kind == FoulKind.inOff ||
@@ -304,7 +425,9 @@ class SnookerEngine {
       nominated: null,
       offenderSlot: offender,
     );
-    var nextMatch = outOfTurn ? match.copy(frame: frame) : _closeBreak(match.copy(frame: frame), frame);
+    var nextMatch = outOfTurn
+        ? match.copy(frame: frame)
+        : _closeBreak(match.copy(frame: frame), frame);
     frame = nextMatch.frame;
     if (_blackFoulEndsOrRespots(frame, action)) {
       if (frame.scores[0] == frame.scores[1]) {
@@ -337,7 +460,11 @@ class SnookerEngine {
       return ApplyOk(nextMatch.copy(frame: frame));
     }
     if (action.kind == FoulKind.playedOutOfTurn) {
-      frame = frame.copy(striker: striker, cueBallInHand: cueOff, pending: RefereeDecision.freeBall);
+      frame = frame.copy(
+        striker: striker,
+        cueBallInHand: cueOff,
+        pending: RefereeDecision.freeBall,
+      );
       return ApplyOk(nextMatch.copy(frame: frame));
     }
     frame = frame.copy(
@@ -371,7 +498,10 @@ class SnookerEngine {
       }
     }
     var next = frame.copy(reds: reds);
-    if (!next.coloursPhase && !next.respottedBlack && !next.awaitingColour && reds == 0) {
+    if (!next.coloursPhase &&
+        !next.respottedBlack &&
+        !next.awaitingColour &&
+        reds == 0) {
       next = next.copy(coloursPhase: true, nextColourIndex: 0);
     }
     return next;
@@ -395,7 +525,11 @@ class SnookerEngine {
       ),
       MissChoice.strikerPlaysAgain => ApplyOk(
         match.copy(
-          frame: frame.copy(striker: offender, pending: RefereeDecision.none, replaceFrom: null),
+          frame: frame.copy(
+            striker: offender,
+            pending: RefereeDecision.none,
+            replaceFrom: null,
+          ),
         ),
       ),
       MissChoice.replaceAndStrikerPlaysAgain => _replace(match, offender),
@@ -405,7 +539,9 @@ class SnookerEngine {
   static ApplyResult _replace(MatchState match, int offender) {
     final source = match.frame.replaceFrom;
     if (source == null) {
-      return const ApplyRejected('The previous ball positions are not available.');
+      return const ApplyRejected(
+        'The previous ball positions are not available.',
+      );
     }
     final scores = match.frame.scores;
     final highest = match.frame.frameHighestBreak;
@@ -434,19 +570,32 @@ class SnookerEngine {
       return const ApplyRejected('A free ball has not been offered.');
     }
     if (!action.awarded) {
-      return ApplyOk(match.copy(frame: match.frame.copy(pending: RefereeDecision.none, freeBall: false)));
+      return ApplyOk(
+        match.copy(
+          frame: match.frame.copy(
+            pending: RefereeDecision.none,
+            freeBall: false,
+          ),
+        ),
+      );
     }
     if (match.frame.awaitingColour && !match.frame.coloursPhase) {
       return const ApplyRejected(
         'Every colour can be nominated in the normal way, so a free ball is not awarded.',
       );
     }
-    return ApplyOk(match.copy(frame: match.frame.copy(pending: RefereeDecision.nominateFreeBall)));
+    return ApplyOk(
+      match.copy(
+        frame: match.frame.copy(pending: RefereeDecision.nominateFreeBall),
+      ),
+    );
   }
 
   static ApplyResult _nominate(MatchState match, NominateFreeBall action) {
     if (match.frame.pending != RefereeDecision.nominateFreeBall) {
-      return const ApplyRejected('Nominate a free ball only after the referee awards one.');
+      return const ApplyRejected(
+        'Nominate a free ball only after the referee awards one.',
+      );
     }
     if (!action.ball.isColour) {
       return const ApplyRejected('A free ball is a nominated colour.');
@@ -455,7 +604,8 @@ class SnookerEngine {
     if (on != null && action.ball == on) {
       return ApplyRejected('${action.ball.label} is already the ball on.');
     }
-    if (match.frame.coloursPhase && colourSequence.indexOf(action.ball) < match.frame.nextColourIndex) {
+    if (match.frame.coloursPhase &&
+        colourSequence.indexOf(action.ball) < match.frame.nextColourIndex) {
       return ApplyRejected('${action.ball.label} is no longer on the table.');
     }
     return ApplyOk(
@@ -494,9 +644,14 @@ class SnookerEngine {
     return ApplyOk(closed.copy(frame: reracked));
   }
 
-  static ApplyResult _chooseStriker(MatchState match, ChooseRespottedStriker action) {
+  static ApplyResult _chooseStriker(
+    MatchState match,
+    ChooseRespottedStriker action,
+  ) {
     if (match.frame.pending != RefereeDecision.respottedStriker) {
-      return const ApplyRejected('The re-spotted black striker has not been offered.');
+      return const ApplyRejected(
+        'The re-spotted black striker has not been offered.',
+      );
     }
     if (action.slot != 0 && action.slot != 1) {
       return const ApplyRejected('Choose one of the two players.');
@@ -507,7 +662,11 @@ class SnookerEngine {
     }
     return ApplyOk(
       next.copy(
-        frame: next.frame.copy(striker: action.slot, pending: RefereeDecision.none, cueBallInHand: true),
+        frame: next.frame.copy(
+          striker: action.slot,
+          pending: RefereeDecision.none,
+          cueBallInHand: true,
+        ),
       ),
     );
   }
@@ -520,7 +679,14 @@ class SnookerEngine {
     if (slot != 0 && slot != 1) {
       return const ApplyRejected('Choose the player who is conceding.');
     }
-    return ApplyOk(_completeFrame(match, match.frame, winner: 1 - slot, reason: 'Frame conceded'));
+    return ApplyOk(
+      _completeFrame(
+        match,
+        match.frame,
+        winner: 1 - slot,
+        reason: 'Frame conceded',
+      ),
+    );
   }
 
   static MatchState _completeFrame(
@@ -596,7 +762,13 @@ class SnookerEngine {
     scores[slot] += points;
     final onBreak = countsAsBreak && slot == frame.striker;
     final current = onBreak ? frame.currentBreak + points : frame.currentBreak;
-    final highest = current > frame.frameHighestBreak ? current : frame.frameHighestBreak;
-    return frame.copy(scores: scores, currentBreak: current, frameHighestBreak: highest);
+    final highest = current > frame.frameHighestBreak
+        ? current
+        : frame.frameHighestBreak;
+    return frame.copy(
+      scores: scores,
+      currentBreak: current,
+      frameHighestBreak: highest,
+    );
   }
 }

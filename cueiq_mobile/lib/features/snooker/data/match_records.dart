@@ -38,7 +38,9 @@ class MatchParticipant {
 
   bool get hasAccount => userId != null && !isGuest;
 
-  String get identityKey => hasAccount ? 'user:$userId' : 'guest:${guestId ?? displayName.toLowerCase()}';
+  String get identityKey => hasAccount
+      ? 'user:$userId'
+      : 'guest:${guestId ?? displayName.toLowerCase()}';
 }
 
 class StoredEvent {
@@ -102,9 +104,11 @@ class SnookerMatch {
   final List<StoredEvent> events;
   final Map<int, String> frameIds;
 
-  String frameIdFor(int frameNumber) => frameIds[frameNumber] ?? frameIds.values.last;
+  String frameIdFor(int frameNumber) =>
+      frameIds[frameNumber] ?? frameIds.values.last;
 
-  MatchParticipant player(int slot) => players.firstWhere((item) => item.slot == slot);
+  MatchParticipant player(int slot) =>
+      players.firstWhere((item) => item.slot == slot);
 }
 
 /// Postgres unique_violation. The scoring event id is the stable identity.
@@ -118,7 +122,8 @@ class CommitResult {
   const CommitResult.rejected(String error) : this._(error: error);
 
   /// The shot is durable on this phone, and the server copy still needs another try.
-  const CommitResult.savedLocally(SnookerMatch match, String notice) : this._(match: match, error: notice);
+  const CommitResult.savedLocally(SnookerMatch match, String notice)
+    : this._(match: match, error: notice);
 
   final SnookerMatch? match;
   final String? error;
@@ -136,10 +141,23 @@ String newEntityId() {
 
 Map<String, Object?> actionToJson(SnookerAction action) {
   return switch (action) {
-    PotBall(:final ball, :final alsoPottedBallOn) => {
+    PotBall(:final ball, :final alsoPottedBallOn, :final isFluke) => {
       'type': 'pot',
       'ball': ball.name,
       'also_potted_ball_on': alsoPottedBallOn,
+      'is_fluke': isFluke,
+    },
+    PotMultipleReds(:final annotations) => {
+      'type': 'multiple_reds',
+      'annotations': annotations.map((annotation) => annotation.name).toList(),
+    },
+    SetFlukeMarker(:final enabled) => {
+      'type': 'fluke_marker',
+      'enabled': enabled,
+    },
+    MarkBreakOff(:final openingEventId) => {
+      'type': 'break_off',
+      'opening_event_id': openingEventId,
     },
     SafetyShot() => {'type': 'safety'},
     MissedPot() => {'type': 'miss'},
@@ -160,10 +178,22 @@ Map<String, Object?> actionToJson(SnookerAction action) {
         'balls_potted': ballsPotted.map((ball) => ball.name).toList(),
         'and_miss': andMiss,
       },
-    ResolveMiss(:final choice) => {'type': 'miss_resolution', 'choice': choice.name},
-    DecideFreeBall(:final awarded) => {'type': 'free_ball_decision', 'awarded': awarded},
-    NominateFreeBall(:final ball) => {'type': 'free_ball_nomination', 'ball': ball.name},
-    DeclareTouchingBall(:final ball) => {'type': 'touching_ball', 'ball': ball.name},
+    ResolveMiss(:final choice) => {
+      'type': 'miss_resolution',
+      'choice': choice.name,
+    },
+    DecideFreeBall(:final awarded) => {
+      'type': 'free_ball_decision',
+      'awarded': awarded,
+    },
+    NominateFreeBall(:final ball) => {
+      'type': 'free_ball_nomination',
+      'ball': ball.name,
+    },
+    DeclareTouchingBall(:final ball) => {
+      'type': 'touching_ball',
+      'ball': ball.name,
+    },
     AccidentalMovement(:final isFoul, :final ball) => {
       'type': 'accidental_movement',
       'is_foul': isFoul,
@@ -171,31 +201,49 @@ Map<String, Object?> actionToJson(SnookerAction action) {
     },
     DeclareStalemate() => {'type': 'stalemate'},
     ConcedeFrame(:final slot) => {'type': 'concede_frame', 'slot': slot},
-    ChooseRespottedStriker(:final slot) => {'type': 'respotted_striker', 'slot': slot},
+    ChooseRespottedStriker(:final slot) => {
+      'type': 'respotted_striker',
+      'slot': slot,
+    },
   };
 }
 
 SnookerAction actionFromJson(Map<String, Object?> json) {
   final type = json['type'];
-  SnookerBall ballOf(Object? name) => SnookerBall.values.firstWhere((ball) => ball.name == name);
+  SnookerBall ballOf(Object? name) =>
+      SnookerBall.values.firstWhere((ball) => ball.name == name);
   List<SnookerBall> ballsOf(Object? raw) {
     final names = raw is List ? raw : const [];
     return [for (final name in names) ballOf(name)];
   }
 
   return switch (type) {
-    'pot' => PotBall(ballOf(json['ball']), alsoPottedBallOn: json['also_potted_ball_on'] == true),
+    'pot' => PotBall(
+      ballOf(json['ball']),
+      alsoPottedBallOn: json['also_potted_ball_on'] == true,
+      isFluke: json['is_fluke'] == true,
+    ),
+    'multiple_reds' => PotMultipleReds([
+      for (final annotation in json['annotations'] as List? ?? const [])
+        PotAnnotation.values.firstWhere((value) => value.name == annotation),
+    ]),
+    'fluke_marker' => SetFlukeMarker(json['enabled'] == true),
+    'break_off' => MarkBreakOff(json['opening_event_id']! as String),
     'safety' => const SafetyShot(),
     'miss' => const MissedPot(),
     'foul' || 'foul_and_miss' => DeclareFoul(
       kind: FoulKind.values.firstWhere((kind) => kind.name == json['kind']),
-      ballInvolved: json['ball_involved'] == null ? null : ballOf(json['ball_involved']),
+      ballInvolved: json['ball_involved'] == null
+          ? null
+          : ballOf(json['ball_involved']),
       cueBallOff: json['cue_ball_off'] == true,
       objectBallsOff: ballsOf(json['object_balls_off']),
       ballsPotted: ballsOf(json['balls_potted']),
       andMiss: json['and_miss'] == true || type == 'foul_and_miss',
     ),
-    'miss_resolution' => ResolveMiss(MissChoice.values.firstWhere((choice) => choice.name == json['choice'])),
+    'miss_resolution' => ResolveMiss(
+      MissChoice.values.firstWhere((choice) => choice.name == json['choice']),
+    ),
     'free_ball_decision' => DecideFreeBall(awarded: json['awarded'] == true),
     'free_ball_nomination' => NominateFreeBall(ballOf(json['ball'])),
     'touching_ball' => DeclareTouchingBall(ballOf(json['ball'])),
@@ -204,7 +252,9 @@ SnookerAction actionFromJson(Map<String, Object?> json) {
       ball: json['ball'] == null ? null : ballOf(json['ball']),
     ),
     'stalemate' => const DeclareStalemate(),
-    'concede_frame' => ConcedeFrame(slot: json['slot'] is int ? json['slot'] as int : null),
+    'concede_frame' => ConcedeFrame(
+      slot: json['slot'] is int ? json['slot'] as int : null,
+    ),
     'respotted_striker' => ChooseRespottedStriker(json['slot'] as int),
     _ => throw FormatException('Unknown scoring action $type'),
   };
@@ -232,21 +282,31 @@ Map<String, Object?> scoringEventRow(StoredEvent event) {
 
 String describeAction(SnookerAction action) {
   return switch (action) {
-    PotBall(:final ball, :final alsoPottedBallOn) =>
-      alsoPottedBallOn ? 'Potted ${ball.label} and the ball on' : 'Potted ${ball.label}',
+    PotBall(:final ball, :final alsoPottedBallOn, :final isFluke) =>
+      '${alsoPottedBallOn ? 'Potted ${ball.label} and the ball on' : 'Potted ${ball.label}'}${isFluke ? ' · Fluke' : ''}',
+    PotMultipleReds(:final annotations) =>
+      'Potted ${annotations.length} reds (${annotations.where((value) => value == PotAnnotation.fluke).length} fluked)',
+    SetFlukeMarker(:final enabled) =>
+      enabled ? 'Fluke marker armed' : 'Fluke marker cleared',
+    MarkBreakOff() => 'Opening break-off marked',
     SafetyShot() => 'Safety',
     MissedPot() => 'Missed pot',
-    DeclareFoul(:final kind, :final andMiss) => andMiss ? 'Foul and a miss' : 'Foul (${_foulLabel(kind)})',
+    DeclareFoul(:final kind, :final andMiss) =>
+      andMiss ? 'Foul and a miss' : 'Foul (${_foulLabel(kind)})',
     ResolveMiss(:final choice) => switch (choice) {
       MissChoice.opponentPlaysLie => 'Opponent plays the balls as they lie',
       MissChoice.strikerPlaysAgain => 'Striker plays again',
-      MissChoice.replaceAndStrikerPlaysAgain => 'Balls replaced and striker plays again',
+      MissChoice.replaceAndStrikerPlaysAgain =>
+        'Balls replaced and striker plays again',
     },
-    DecideFreeBall(:final awarded) => awarded ? 'Free ball awarded' : 'Free ball declined',
+    DecideFreeBall(:final awarded) =>
+      awarded ? 'Free ball awarded' : 'Free ball declined',
     NominateFreeBall(:final ball) => 'Nominated ${ball.label} as the free ball',
     DeclareTouchingBall(:final ball) => 'Touching ball: ${ball.label}',
     AccidentalMovement(:final isFoul) =>
-      isFoul ? 'Accidental movement called as a foul' : 'Balls replaced after accidental movement',
+      isFoul
+          ? 'Accidental movement called as a foul'
+          : 'Balls replaced after accidental movement',
     DeclareStalemate() => 'Stalemate, frame re-racked',
     ConcedeFrame() => 'Frame conceded',
     ChooseRespottedStriker() => 'Player chosen for the re-spotted black',
@@ -306,25 +366,37 @@ class MatchBook {
     DateTime? now,
     int? shotDurationMs,
   }) {
-    final applied = SnookerEngine.apply(match.state, action);
+    if (action is MarkBreakOff) {
+      final validation = _breakOffError(match, action);
+      if (validation != null) {
+        return CommitResult.rejected(validation);
+      }
+    }
+    final recordedAction = _annotateFluke(match.state.frame, action);
+    final applied = SnookerEngine.apply(match.state, recordedAction);
     if (applied is ApplyRejected) {
       return CommitResult.rejected(applied.reason);
     }
     final nextState = (applied as ApplyOk).state;
     final before = match.state;
     final striker = before.frame.striker;
-    final participant = match.player(striker);
-    final points = _points(before, nextState, action);
+    final eventPlayerSlot = recordedAction is MarkBreakOff
+        ? match.events
+              .firstWhere((event) => event.id == recordedAction.openingEventId)
+              .playerSlot!
+        : striker;
+    final participant = match.player(eventPlayerSlot);
+    final points = _points(before, nextState, recordedAction);
     final event = StoredEvent(
       id: newEntityId(),
       matchId: match.id,
       frameId: match.frameIdFor(before.frameNumber),
       frameNumber: before.frameNumber,
       eventIndex: match.events.length,
-      type: actionToJson(action)['type']! as String,
-      action: action,
+      type: actionToJson(recordedAction)['type']! as String,
+      action: recordedAction,
       createdAt: now ?? DateTime.now().toUtc(),
-      playerSlot: striker,
+      playerSlot: eventPlayerSlot,
       userId: participant.hasAccount ? participant.userId : null,
       guestPlayerId: participant.isGuest ? participant.guestId : null,
       pointsAwarded: points.points,
@@ -332,7 +404,8 @@ class MatchBook {
       shotDurationMs: _timed(action) ? shotDurationMs : null,
     );
     final frameIds = Map<int, String>.from(match.frameIds);
-    if (nextState.frameNumber != before.frameNumber && !frameIds.containsKey(nextState.frameNumber)) {
+    if (nextState.frameNumber != before.frameNumber &&
+        !frameIds.containsKey(nextState.frameNumber)) {
       frameIds[nextState.frameNumber] = newEntityId();
     }
     return CommitResult.ok(
@@ -342,7 +415,9 @@ class MatchBook {
         bestOf: match.bestOf,
         players: match.players,
         startedAt: match.startedAt,
-        endedAt: nextState.matchOver ? (now ?? DateTime.now().toUtc()) : match.endedAt,
+        endedAt: nextState.matchOver
+            ? (now ?? DateTime.now().toUtc())
+            : match.endedAt,
         state: nextState,
         events: [...match.events, event],
         frameIds: frameIds,
@@ -400,7 +475,11 @@ class MatchBook {
       }
       final applied = SnookerEngine.apply(state, event.action);
       if (applied is! ApplyOk) {
-        throw StateError(applied is ApplyRejected ? applied.reason : 'Could not replay the match.');
+        throw StateError(
+          applied is ApplyRejected
+              ? applied.reason
+              : 'Could not replay the match.',
+        );
       }
       state = applied.state;
     }
@@ -408,19 +487,73 @@ class MatchBook {
   }
 
   static Set<String> _undoneIds(List<StoredEvent> events) {
-    return {for (final event in events) if (event.undoesEventId != null) event.undoesEventId!};
+    return {
+      for (final event in events)
+        if (event.undoesEventId != null) event.undoesEventId!,
+    };
   }
 
   static bool _timed(SnookerAction action) {
     return action is PotBall ||
+        action is PotMultipleReds ||
         action is SafetyShot ||
         action is MissedPot ||
         action is DeclareFoul ||
         action is AccidentalMovement;
   }
 
-  static ({int points, int? slot}) _points(MatchState before, MatchState after, SnookerAction action) {
-    if (before.frameNumber != after.frameNumber || after.matchOver && after.frame.frameOver) {
+  static SnookerAction _annotateFluke(FrameState frame, SnookerAction action) {
+    if (!frame.flukeArmed) {
+      return action;
+    }
+    if (action case PotBall(:final ball, :final alsoPottedBallOn)) {
+      return PotBall(ball, alsoPottedBallOn: alsoPottedBallOn, isFluke: true);
+    }
+    if (action case PotMultipleReds(:final annotations)) {
+      if (annotations.any((annotation) => annotation == PotAnnotation.fluke)) {
+        return action;
+      }
+      return PotMultipleReds([PotAnnotation.fluke, ...annotations.skip(1)]);
+    }
+    return action;
+  }
+
+  static String? _breakOffError(SnookerMatch match, MarkBreakOff action) {
+    final undone = _undoneIds(match.events);
+    if (match.events.any(
+      (event) => event.action is MarkBreakOff && !undone.contains(event.id),
+    )) {
+      return 'The opening break-off is already marked.';
+    }
+    final shots = match.events
+        .where(
+          (event) =>
+              !undone.contains(event.id) && _isPhysicalShot(event.action),
+        )
+        .toList();
+    if (shots.length != 1 ||
+        shots.single.id != action.openingEventId ||
+        shots.single.playerSlot == null) {
+      return 'Break-off can only mark the opening player’s first physical shot.';
+    }
+    return null;
+  }
+
+  static bool _isPhysicalShot(SnookerAction action) =>
+      action is PotBall ||
+      action is PotMultipleReds ||
+      action is SafetyShot ||
+      action is MissedPot ||
+      action is DeclareFoul ||
+      action is AccidentalMovement;
+
+  static ({int points, int? slot}) _points(
+    MatchState before,
+    MatchState after,
+    SnookerAction action,
+  ) {
+    if (before.frameNumber != after.frameNumber ||
+        after.matchOver && after.frame.frameOver) {
       final finished = after.completedFrames.last;
       return (
         points: _scoreDelta(before.frame.scores, finished.scores),
