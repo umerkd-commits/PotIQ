@@ -53,14 +53,19 @@ void main() {
     await _signIn(tester);
 
     expect(find.text('Hello, Alex Player'), findsOneWidget);
-    expect(find.text('Start match'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('No snooker matches yet.'),
-      200,
-    );
-    expect(find.text('No snooker matches yet.'), findsOneWidget);
+    expect(find.text('Start a Match'), findsOneWidget);
+    expect(find.text('Your snooker record'), findsNothing);
+    expect(find.text('Rankings'), findsWidgets);
+    expect(find.text('Friends'), findsWidgets);
+    expect(find.text('History'), findsOneWidget);
+    expect(find.text('Profile'), findsWidgets);
 
-    await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Play')));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('Play'),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(find.text('Standard Snooker'), findsWidgets);
     await tester.scrollUntilVisible(find.text('American 8-ball'), 200);
@@ -75,15 +80,28 @@ void main() {
 
     await tester.enterText(find.byKey(RegisterScreen.nameKey), 'Sam Cue');
     await tester.enterText(find.byKey(RegisterScreen.usernameKey), 'sam_cue');
-    await tester.enterText(find.byKey(RegisterScreen.emailKey), 'sam@potiq.app');
-    await tester.enterText(find.byKey(RegisterScreen.passwordKey), 'longenough');
+    await tester.enterText(
+      find.byKey(RegisterScreen.emailKey),
+      'sam@potiq.app',
+    );
+    await tester.enterText(
+      find.byKey(RegisterScreen.passwordKey),
+      'longenough',
+    );
     await tester.tap(find.byKey(RegisterScreen.submitKey));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Profile'));
+    await tester.tap(
+      find
+          .descendant(
+            of: find.byType(NavigationBar),
+            matching: find.text('Profile'),
+          )
+          .last,
+    );
     await tester.pumpAndSettle();
 
-    expect(find.text('Sam Cue'), findsOneWidget);
+    expect(find.text('Sam Cue'), findsWidgets);
     expect(find.text('sam_cue'), findsOneWidget);
     expect(find.text('sam@potiq.app'), findsOneWidget);
   });
@@ -92,8 +110,16 @@ void main() {
     await tester.pumpWidget(PotiqApp(authRepository: FakeAuthRepository()));
     await _signIn(tester);
 
-    await tester.tap(find.text('Profile'));
+    await tester.tap(
+      find
+          .descendant(
+            of: find.byType(NavigationBar),
+            matching: find.text('Profile'),
+          )
+          .last,
+    );
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.byKey(ProfileScreen.signOutKey), 200);
     await tester.tap(find.byKey(ProfileScreen.signOutKey));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(TextButton, 'Log out'));

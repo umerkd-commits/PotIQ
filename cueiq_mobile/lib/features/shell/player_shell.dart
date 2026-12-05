@@ -76,6 +76,7 @@ class _PlayerShellState extends State<PlayerShell> {
         account: widget.account,
         matches: widget.matches,
         storageNotice: _storageNotice,
+        onOpenTab: (index) => setState(() => _index = index),
       ),
       PlayScreen(
         account: widget.account,

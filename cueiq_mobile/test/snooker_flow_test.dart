@@ -45,11 +45,11 @@ void main() {
       await tester.tap(find.byKey(const Key('ball-red')));
       await tester.pumpAndSettle();
       expect(find.text('1'), findsWidgets);
-      expect(find.text('Break 1'), findsOneWidget);
+      expect(find.text('Current break · 1'), findsOneWidget);
 
       await tester.tap(find.text('Miss'));
       await tester.pumpAndSettle();
-      expect(find.text('Frame 1 · Red'), findsOneWidget);
+      expect(find.textContaining('On Red'), findsOneWidget);
       expect(
         tester.widget<BallButton>(find.byKey(const Key('ball-red'))).enabled,
         isTrue,

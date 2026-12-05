@@ -4,24 +4,28 @@ import 'potiq_colors.dart';
 
 abstract final class PotiqTheme {
   static ThemeData dark() {
-    final scheme = ColorScheme.fromSeed(
-      seedColor: PotiqColors.emerald,
-      brightness: Brightness.dark,
-    ).copyWith(
-      primary: PotiqColors.emerald,
-      onPrimary: PotiqColors.canvas,
-      secondary: PotiqColors.emeraldSoft,
-      onSecondary: PotiqColors.textPrimary,
-      surface: PotiqColors.surface,
-      onSurface: PotiqColors.textPrimary,
-      error: PotiqColors.danger,
-      onError: PotiqColors.textPrimary,
-      outline: PotiqColors.borderSubtle,
-    );
+    final scheme =
+        ColorScheme.fromSeed(
+          seedColor: PotiqColors.emerald,
+          brightness: Brightness.dark,
+        ).copyWith(
+          primary: PotiqColors.emerald,
+          onPrimary: PotiqColors.canvas,
+          secondary: PotiqColors.emeraldSoft,
+          onSecondary: PotiqColors.textPrimary,
+          surface: PotiqColors.surface,
+          onSurface: PotiqColors.textPrimary,
+          error: PotiqColors.danger,
+          onError: PotiqColors.textPrimary,
+          outline: PotiqColors.borderSubtle,
+        );
 
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
+      // Use the platform's native sans-serif fallback. The PotIQ site is not
+      // publicly reachable from this workspace, and the reference specifies
+      // Inter or a similar clean sans-serif.
       colorScheme: scheme,
       scaffoldBackgroundColor: PotiqColors.canvas,
       canvasColor: PotiqColors.canvas,
@@ -33,8 +37,8 @@ abstract final class PotiqTheme {
         centerTitle: false,
       ),
       navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: PotiqColors.surface,
-        indicatorColor: PotiqColors.emeraldSoft,
+        backgroundColor: PotiqColors.canvas,
+        indicatorColor: PotiqColors.emeraldTint,
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return TextStyle(
@@ -59,7 +63,7 @@ abstract final class PotiqTheme {
           minimumSize: const Size.fromHeight(52),
           textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(18),
           ),
         ),
       ),
@@ -93,32 +97,43 @@ abstract final class PotiqTheme {
         ),
       ),
       cardTheme: CardThemeData(
-        color: PotiqColors.surface,
+        color: PotiqColors.surface.withValues(alpha: .58),
         elevation: 0,
+        margin: const EdgeInsets.symmetric(vertical: 5),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: const BorderSide(color: PotiqColors.borderSubtle),
+          borderRadius: BorderRadius.circular(16),
+          side: const BorderSide(color: PotiqColors.borderSubtle, width: .8),
         ),
       ),
       textTheme: const TextTheme(
         headlineMedium: TextStyle(
           color: PotiqColors.textPrimary,
           fontWeight: FontWeight.w600,
-          fontSize: 32,
-          height: 1.25,
+          fontSize: 30,
+          height: 1.15,
+          letterSpacing: -.5,
         ),
         titleLarge: TextStyle(
           color: PotiqColors.textPrimary,
           fontWeight: FontWeight.w600,
-          fontSize: 24,
+          fontSize: 22,
+          letterSpacing: -.25,
         ),
         titleMedium: TextStyle(
           color: PotiqColors.textPrimary,
           fontWeight: FontWeight.w600,
-          fontSize: 18,
+          fontSize: 17,
         ),
-        bodyLarge: TextStyle(color: PotiqColors.textPrimary, fontSize: 16, height: 1.5),
-        bodyMedium: TextStyle(color: PotiqColors.textSecondary, fontSize: 14, height: 1.4),
+        bodyLarge: TextStyle(
+          color: PotiqColors.textPrimary,
+          fontSize: 16,
+          height: 1.5,
+        ),
+        bodyMedium: TextStyle(
+          color: PotiqColors.textSecondary,
+          fontSize: 14,
+          height: 1.4,
+        ),
         labelLarge: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
       ),
     );

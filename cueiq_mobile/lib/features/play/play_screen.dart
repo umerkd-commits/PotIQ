@@ -184,20 +184,99 @@ class _ModeTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final icon = switch (title) {
+      'Standard Snooker' => Icons.circle,
+      'Doubles Snooker V1' || 'Doubles Snooker V2' => Icons.people_alt_outlined,
+      'Points' => Icons.layers_outlined,
+      'Century' || 'Team Century' => Icons.emoji_events_outlined,
+      'Shootout V1' || 'Shootout V2' => Icons.timer_outlined,
+      _ => Icons.sports_outlined,
+    };
     return Card(
-      child: ListTile(
-        title: Text(title),
-        subtitle: Text(detail),
-        trailing: available
-            ? Row(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: Row(
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: PotiqColors.emeraldTint,
+                borderRadius: BorderRadius.circular(13),
+              ),
+              child: Icon(
+                icon,
+                color: available
+                    ? PotiqColors.emerald
+                    : PotiqColors.textDisabled,
+                size: 23,
+              ),
+            ),
+            const SizedBox(width: 13),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: Theme.of(context).textTheme.titleMedium
+                        ?.copyWith(fontSize: 15),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    detail,
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(height: 1.3),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 4),
+            if (!available)
+              const Padding(
+                padding: EdgeInsets.only(left: 8),
+                child: Text(
+                  'Later',
+                  style: TextStyle(
+                    color: PotiqColors.textDisabled,
+                    fontSize: 12,
+                  ),
+                ),
+              )
+            else if (onStart != null)
+              Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  IconButton(
+                    key: startKey,
+                    tooltip: 'Start $title',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: onStart,
+                    icon: const Icon(Icons.chevron_right_rounded, size: 27),
+                  ),
                   if (onHistory != null)
-                    TextButton(onPressed: onHistory, child: const Text('History')),
-                  TextButton(key: startKey, onPressed: onStart, child: const Text('Start')),
+                    TextButton(
+                      onPressed: onHistory,
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        minimumSize: const Size(44, 28),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        textStyle: const TextStyle(fontSize: 11),
+                      ),
+                      child: const Text('History'),
+                    ),
                 ],
               )
-            : const Text('Later', style: TextStyle(color: PotiqColors.textDisabled)),
+            else
+              const Padding(
+                padding: EdgeInsets.only(left: 8),
+                child: Icon(
+                  Icons.chevron_right_rounded,
+                  color: PotiqColors.textSecondary,
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

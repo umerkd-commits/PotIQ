@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/potiq_colors.dart';
+import '../../../core/widgets/potiq_frame_strip.dart';
 import '../../snooker/data/match_records.dart';
 import '../../snooker/domain/snooker_actions.dart';
 import '../../snooker/domain/snooker_ball.dart';
@@ -49,7 +50,17 @@ class _LiveDoublesScreenState extends State<LiveDoublesScreen> {
     final striker = _match.player(frame.striker);
     return Scaffold(
       appBar: AppBar(
-        title: Text(_match.mode.label),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(_match.mode.label),
+            Text(
+              'Best of ${state.bestOf}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ),
         actions: [
           IconButton(
             key: LiveDoublesScreen.undoKey,
@@ -59,53 +70,91 @@ class _LiveDoublesScreenState extends State<LiveDoublesScreen> {
             icon: const Icon(Icons.undo),
             tooltip: 'Undo',
           ),
+          IconButton(
+            onPressed: _showMatchHistory,
+            icon: const Icon(Icons.history_rounded),
+            tooltip: 'Match history',
+          ),
         ],
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
-          Text(_match.title(), style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 4),
-          Text(
-            'Frame ${state.frameNumber} · ${state.framesWon[0]}–${state.framesWon[1]} · Best of ${state.bestOf}',
-          ),
-          const SizedBox(height: 12),
           Row(
             children: [
               _TeamScore(
-                name: 'Team A',
+                name: DoublesRotation.teamName(0),
+                players: [
+                  _match.player(0).displayName,
+                  _match.player(2).displayName,
+                ],
                 score: frame.scores[0],
+                framesWon: state.framesWon[0],
                 active: DoublesRotation.teamOf(frame.striker) == 0,
               ),
               const SizedBox(width: 8),
               _TeamScore(
-                name: 'Team B',
+                name: DoublesRotation.teamName(1),
+                players: [
+                  _match.player(1).displayName,
+                  _match.player(3).displayName,
+                ],
                 score: frame.scores[1],
+                framesWon: state.framesWon[1],
                 active: DoublesRotation.teamOf(frame.striker) == 1,
               ),
             ],
           ),
-          const SizedBox(height: 12),
-          Text(
-            state.matchOver
-                ? '${DoublesRotation.teamName(state.matchWinner!)} wins the match'
-                : 'At the table: ${DoublesRotation.role(frame.striker)} ${striker.displayName}',
+          const SizedBox(height: 9),
+          _TeamLead(scores: frame.scores),
+          const SizedBox(height: 9),
+          PotiqFrameStrip(
+            frameCount: state.bestOf,
+            currentFrame: state.frameNumber,
+            currentScore: '${frame.scores[0]}–${frame.scores[1]}',
+            completedFrames: [
+              for (final result in state.completedFrames)
+                PotiqFrameScore(
+                  frameNumber: result.frameNumber,
+                  score: '${result.scores[0]}–${result.scores[1]}',
+                ),
+            ],
           ),
-          Text(
-            'Ball on: ${DoublesTable.ballOnLabel(frame)} · Remaining ${DoublesTable.pointsRemaining(frame)}',
+          const SizedBox(height: 10),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(13),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    state.matchOver
+                        ? '${DoublesRotation.teamName(state.matchWinner!)} wins the match'
+                        : 'At the table: ${DoublesRotation.role(frame.striker)} ${striker.displayName}',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'On ${DoublesTable.ballOnLabel(frame)} · ${frame.reds} reds remaining · ${DoublesTable.pointsRemaining(frame)} points left',
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Break ${frame.currentBreak} · ${DoublesRotation.role(frame.striker)} highest ${state.highestFor(frame.striker)}',
+                  ),
+                  if (frame.cueBallInHand) const Text('Cue ball in hand'),
+                ],
+              ),
+            ),
           ),
-          Text(
-            'Break ${frame.currentBreak} · ${DoublesRotation.role(frame.striker)} highest ${state.highestFor(frame.striker)}',
-          ),
-          if (frame.cueBallInHand) const Text('Cue ball in hand'),
           if (_error != null)
             Text(_error!, style: const TextStyle(color: PotiqColors.danger)),
           if (_notice != null) Text(_notice!),
+          const SizedBox(height: 6),
+          _DoublesLastShot(match: _match),
           const SizedBox(height: 8),
-          const Text('Saved on this phone.'),
-          const SizedBox(height: 12),
           if (frame.pending != RefereeDecision.none)
             _Decision(frame: frame, onAction: _commit),
+          const SizedBox(height: 4),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -200,6 +249,51 @@ class _LiveDoublesScreenState extends State<LiveDoublesScreen> {
       _notice = result.notice;
     });
   }
+
+  Future<void> _showMatchHistory() => showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    builder: (context) {
+      final undone = {
+        for (final event in _match.events)
+          if (event.undoesEventId != null) event.undoesEventId!,
+      };
+      final events = _match.events
+          .where((event) => event.isUndo || !undone.contains(event.id))
+          .toList()
+          .reversed
+          .toList();
+      return SafeArea(
+        child: DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: .7,
+          minChildSize: .35,
+          maxChildSize: .92,
+          builder: (context, controller) => ListView(
+            controller: controller,
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+            children: [
+              Text(
+                'Match history',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              for (final event in events)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    '${event.isUndo ? 'Undo · ' : ''}${event.playerSlot == null ? 'Match' : _match.player(event.playerSlot!).displayName} · ${describeAction(event.action)}',
+                  ),
+                  subtitle: Text(
+                    'Frame ${event.frameNumber}${event.pointsAwarded > 0 ? ' · ${event.pointsAwarded} points' : ''}',
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
 
   DoublesEvent? get _openingShot {
     final undone = {
@@ -360,27 +454,190 @@ class _LiveDoublesScreenState extends State<LiveDoublesScreen> {
 class _TeamScore extends StatelessWidget {
   const _TeamScore({
     required this.name,
+    required this.players,
     required this.score,
+    required this.framesWon,
     required this.active,
   });
 
   final String name;
+  final List<String> players;
   final int score;
+  final int framesWon;
   final bool active;
 
   @override
   Widget build(BuildContext context) {
     return Expanded(
       child: Card(
-        color: active ? PotiqColors.emeraldSoft : null,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
+        margin: EdgeInsets.zero,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(8, 11, 8, 9),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: active
+                  ? const [Color(0xFF10493B), Color(0xFF0A241D)]
+                  : const [PotiqColors.surface, PotiqColors.canvas],
+            ),
+            borderRadius: BorderRadius.circular(15),
+            border: Border.all(
+              color: active ? PotiqColors.emerald : PotiqColors.borderSubtle,
+              width: active ? 1.5 : .8,
+            ),
+          ),
           child: Column(
             children: [
-              Text(name),
-              Text('$score', style: Theme.of(context).textTheme.headlineMedium),
+              Text(name, style: Theme.of(context).textTheme.titleSmall),
+              const SizedBox(height: 5),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  for (var index = 0; index < players.length; index++) ...[
+                    if (index > 0) const SizedBox(width: 5),
+                    CircleAvatar(
+                      radius: 13,
+                      backgroundColor: PotiqColors.emeraldSoft,
+                      child: Text(
+                        _initials(players[index]),
+                        style: const TextStyle(
+                          color: PotiqColors.inverse,
+                          fontSize: 9,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                players.join(' · '),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              Text(
+                '$score',
+                style: Theme.of(context).textTheme.headlineMedium
+                    ?.copyWith(fontSize: 36, fontWeight: FontWeight.w700),
+              ),
+              Text(
+                'Frames $framesWon',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  String _initials(String name) => name
+      .trim()
+      .split(RegExp(r'\s+'))
+      .where((part) => part.isNotEmpty)
+      .take(2)
+      .map((part) => String.fromCharCode(part.runes.first).toUpperCase())
+      .join();
+}
+
+class _DoublesLastShot extends StatelessWidget {
+  const _DoublesLastShot({required this.match});
+
+  final DoublesMatchRecord match;
+
+  @override
+  Widget build(BuildContext context) {
+    final undone = {
+      for (final event in match.events)
+        if (event.undoesEventId != null) event.undoesEventId!,
+    };
+    final shots = match.events
+        .where(
+          (event) =>
+              event.frameNumber == match.state.frameNumber &&
+              !event.isUndo &&
+              !undone.contains(event.id) &&
+              (event.action is PotBall ||
+                  event.action is PotMultipleReds ||
+                  event.action is SafetyShot ||
+                  event.action is MissedPot ||
+                  event.action is DeclareFoul),
+        )
+        .toList()
+        .reversed
+        .take(1)
+        .toList();
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 7),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Last shot', style: Theme.of(context).textTheme.titleSmall),
+            if (shots.isEmpty)
+              const Padding(
+                padding: EdgeInsets.only(top: 5),
+                child: Text('No shots recorded in this frame yet.'),
+              )
+            else
+              for (final event in shots)
+                ListTile(
+                  dense: true,
+                  visualDensity: VisualDensity.compact,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    event.action is PotBall
+                        ? Icons.circle
+                        : Icons.sports_baseball_outlined,
+                    color: event.action is PotBall
+                        ? ballColor((event.action as PotBall).ball)
+                        : PotiqColors.textSecondary,
+                    size: 18,
+                  ),
+                  title: Text(
+                    '${event.playerSlot == null ? 'Match' : match.player(event.playerSlot!).displayName} · ${describeAction(event.action)}',
+                  ),
+                  trailing: event.pointsAwarded > 0
+                      ? Text('+${event.pointsAwarded}')
+                      : null,
+                ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TeamLead extends StatelessWidget {
+  const _TeamLead({required this.scores});
+
+  final List<int> scores;
+
+  @override
+  Widget build(BuildContext context) {
+    final difference = (scores[0] - scores[1]).abs();
+    final label = difference == 0
+        ? 'Scores Level'
+        : '${DoublesRotation.teamName(scores[0] > scores[1] ? 0 : 1)} leading by $difference ${difference == 1 ? 'point' : 'points'}';
+    return Container(
+      key: const Key('doubles-team-lead'),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: PotiqColors.emeraldSoft,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: PotiqColors.emerald),
+      ),
+      child: Text(
+        label,
+        textAlign: TextAlign.center,
+        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+          color: PotiqColors.textPrimary,
+          fontWeight: FontWeight.w600,
         ),
       ),
     );
