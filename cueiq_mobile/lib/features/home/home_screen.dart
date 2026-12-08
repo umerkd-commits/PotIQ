@@ -3,11 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/theme/potiq_colors.dart';
 import '../../core/widgets/potiq_logo.dart';
 import '../authentication/auth_repository.dart';
-import '../snooker/data/match_records.dart';
 import '../snooker/data/match_repository.dart';
-import '../snooker/presentation/live_match_screen.dart';
 import '../snooker/presentation/match_history_screen.dart';
-import '../snooker/presentation/new_match_screen.dart';
+import '../subscriptions/domain/premium_entitlement.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
@@ -16,12 +14,28 @@ class HomeScreen extends StatefulWidget {
     required this.matches,
     this.onOpenTab,
     this.storageNotice,
+    this.onRetryStorageSync,
+    this.storageConflictCount = 0,
+    this.storageFailureCount = 0,
+    this.verifiedSnookerEligibleMatches,
+    this.hasPremiumAccess = false,
+    this.onPremiumRequired,
+    this.premiumTrialExpiresAt,
   });
 
   final PlayerAccount account;
   final MatchRepository matches;
   final ValueChanged<int>? onOpenTab;
   final String? storageNotice;
+  final Future<void> Function()? onRetryStorageSync;
+  final int storageConflictCount;
+  final int storageFailureCount;
+
+  /// Count returned by the trusted rankings service from canonical results.
+  final int? verifiedSnookerEligibleMatches;
+  final bool hasPremiumAccess;
+  final ValueChanged<PremiumFeature>? onPremiumRequired;
+  final DateTime? premiumTrialExpiresAt;
 
   static const newMatchKey = Key('new-snooker-match');
   static const historyKey = Key('open-match-history');
@@ -88,11 +102,17 @@ class _HomeScreenState extends State<HomeScreen> {
                             ),
                             if (widget.storageNotice != null) ...[
                               const SizedBox(height: 10),
-                              Text(
-                                widget.storageNotice!,
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  color: PotiqColors.danger,
+                              _HomeSyncNotice(
+                                message: widget.storageNotice!,
+                                onReview: _reviewStorageSync,
+                              ),
+                            ],
+                            if (widget.premiumTrialExpiresAt != null) ...[
+                              const SizedBox(height: 10),
+                              _TrialCountdown(
+                                expiresAt: widget.premiumTrialExpiresAt!,
+                                onTap: () => widget.onPremiumRequired?.call(
+                                  PremiumFeature.advancedHistory,
                                 ),
                               ),
                             ],
@@ -174,6 +194,57 @@ class _HomeScreenState extends State<HomeScreen> {
                                 ),
                               ],
                             ),
+                            if (widget.hasPremiumAccess) ...[
+                              const SizedBox(height: 12),
+                              Card(
+                                margin: EdgeInsets.zero,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 10,
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          const Expanded(
+                                            child: Text(
+                                              'Snooker ranking eligibility',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                          Text(
+                                            widget.verifiedSnookerEligibleMatches ==
+                                                    null
+                                                ? '— / 20'
+                                                : '${widget.verifiedSnookerEligibleMatches!.clamp(0, 20)} / 20',
+                                            style: const TextStyle(
+                                              color: PotiqColors.emerald,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 7),
+                                      LinearProgressIndicator(
+                                        value:
+                                            widget.verifiedSnookerEligibleMatches ==
+                                                null
+                                            ? null
+                                            : (widget.verifiedSnookerEligibleMatches! /
+                                                      20)
+                                                  .clamp(0, 1),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ],
@@ -188,20 +259,10 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Future<void> _startMatch() async {
-    final match = await Navigator.of(context).push<SnookerMatch>(
-      MaterialPageRoute(
-        builder: (_) =>
-            NewMatchScreen(account: widget.account, repository: widget.matches),
-      ),
-    );
-    if (!mounted || match == null) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) =>
-            LiveMatchScreen(match: match, repository: widget.matches),
-      ),
-    );
+  void _startMatch() {
+    // Match creation starts from the existing mode selector so the user can
+    // choose any available format instead of being sent directly to Snooker.
+    widget.onOpenTab?.call(1);
   }
 
   Future<void> _openHistory() async {
@@ -210,7 +271,98 @@ class _HomeScreenState extends State<HomeScreen> {
         builder: (_) => MatchHistoryScreen(
           account: widget.account,
           repository: widget.matches,
+          hasPremiumAccess: widget.hasPremiumAccess,
+          onPremiumRequired: widget.onPremiumRequired,
         ),
+      ),
+    );
+  }
+
+  Future<void> _reviewStorageSync() async {
+    final retry = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Match history sync'),
+        content: Text(
+          '${widget.storageConflictCount > 0 ? '${widget.storageConflictCount} history item(s) have event streams that need review. ' : ''}'
+          '${widget.storageFailureCount > 0 ? '${widget.storageFailureCount} history item(s) will retry after a connection or temporary service issue clears. ' : ''}'
+          'PotIQ keeps each device copy and the account archive. It will not overwrite a history when event streams disagree. You can review saved matches or retry synchronization when connected.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Close'),
+          ),
+          TextButton(
+            onPressed: () {
+              Navigator.of(context).pop(false);
+              _openHistory();
+            },
+            child: const Text('Open History'),
+          ),
+          if (widget.onRetryStorageSync != null)
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Retry sync'),
+            ),
+        ],
+      ),
+    );
+    if (retry == true) await widget.onRetryStorageSync?.call();
+  }
+}
+
+class _HomeSyncNotice extends StatelessWidget {
+  const _HomeSyncNotice({required this.message, required this.onReview});
+
+  final String message;
+  final VoidCallback onReview;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+    decoration: BoxDecoration(
+      color: PotiqColors.surface,
+      borderRadius: BorderRadius.circular(14),
+      border: Border.all(color: PotiqColors.borderSubtle),
+    ),
+    child: Row(
+      children: [
+        const Icon(Icons.sync_problem_outlined, color: PotiqColors.warning),
+        const SizedBox(width: 9),
+        Expanded(
+          child: Text(
+            message,
+            textAlign: TextAlign.left,
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: PotiqColors.textSecondary),
+          ),
+        ),
+        TextButton(onPressed: onReview, child: const Text('Review')),
+      ],
+    ),
+  );
+}
+
+class _TrialCountdown extends StatelessWidget {
+  const _TrialCountdown({required this.expiresAt, required this.onTap});
+
+  final DateTime expiresAt;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final remaining = expiresAt.difference(DateTime.now());
+    final days = remaining.isNegative
+        ? 0
+        : (remaining.inSeconds / Duration.secondsPerDay).ceil();
+    return Semantics(
+      label: 'Premium trial: $days days remaining',
+      child: ActionChip(
+        avatar: const Icon(Icons.workspace_premium_outlined, size: 18),
+        label: Text('Premium trial · $days days left'),
+        onPressed: onTap,
       ),
     );
   }

@@ -20,6 +20,63 @@ class DoublesTable {
     if (action is ConcedeFrame) {
       return _concede(match, action);
     }
+    if (action is QuickAddPoints) {
+      if (action.side < 0 || action.side > 1 || action.points <= 0) {
+        return const DoublesApplyRejected(
+          'Select a team and enter points above zero.',
+        );
+      }
+      if (match.frame.frameOver ||
+          match.frame.pending != RefereeDecision.none) {
+        return const DoublesApplyRejected(
+          'This frame is not accepting points.',
+        );
+      }
+      final scores = [...match.frame.scores];
+      scores[action.side] += action.points;
+      return DoublesApplyOk(
+        match.copy(frame: match.frame.copy(scores: scores, flukeArmed: false)),
+      );
+    }
+    if (action is QuickFoul) {
+      if (action.offenderSide < 0 ||
+          action.offenderSide > 1 ||
+          action.points < 4 ||
+          action.points > 7) {
+        return const DoublesApplyRejected(
+          'A Quick Scoring foul must be from 4 to 7 points.',
+        );
+      }
+      if (match.frame.frameOver ||
+          match.frame.pending != RefereeDecision.none) {
+        return const DoublesApplyRejected('This frame is not accepting fouls.');
+      }
+      final awardedTeam = 1 - action.offenderSide;
+      final scores = [...match.frame.scores];
+      scores[awardedTeam] += action.points;
+      return DoublesApplyOk(
+        match.copy(frame: match.frame.copy(scores: scores, flukeArmed: false)),
+      );
+    }
+    if (action is EndQuickFrame) {
+      if (action.winnerSide < 0 || action.winnerSide > 1) {
+        return const DoublesApplyRejected('Choose a valid frame winner.');
+      }
+      if (match.frame.frameOver ||
+          match.frame.pending != RefereeDecision.none) {
+        return const DoublesApplyRejected(
+          'This frame cannot be ended right now.',
+        );
+      }
+      return DoublesApplyOk(
+        _completeFrame(
+          match,
+          match.frame.copy(currentBreak: 0),
+          winner: action.winnerSide,
+          reason: 'Quick Scoring result',
+        ),
+      );
+    }
     if (action is SetFlukeMarker) {
       if (match.frame.frameOver ||
           match.frame.pending != RefereeDecision.none) {
@@ -33,6 +90,33 @@ class DoublesTable {
     }
     if (action is MarkBreakOff) {
       return DoublesApplyOk(match);
+    }
+    if (action is MarkSnookerLaid) {
+      if (match.frame.frameOver ||
+          match.frame.pending != RefereeDecision.none ||
+          match.frame.snookerInPlay) {
+        return const DoublesApplyRejected(
+          'Resolve the current snooker before recording another one.',
+        );
+      }
+      return _plainVisitEnd(match, snookerLaid: true);
+    }
+    if (action is RecordEscapeAttempt) {
+      if (match.frame.frameOver ||
+          match.frame.pending != RefereeDecision.none ||
+          !match.frame.snookerInPlay) {
+        return const DoublesApplyRejected(
+          'There is no active snooker to escape from.',
+        );
+      }
+      if (!action.successful) {
+        return const DoublesApplyRejected(
+          'Record a failed escape through the foul decision.',
+        );
+      }
+      return _plainVisitEnd(
+        match.copy(frame: match.frame.copy(snookerInPlay: false)),
+      );
     }
     if (match.frame.flukeArmed &&
         action is! PotBall &&
@@ -53,6 +137,12 @@ class DoublesTable {
       PotMultipleReds() => _potMultipleReds(match, action, visit),
       SetFlukeMarker() => DoublesApplyOk(match),
       MarkBreakOff() => DoublesApplyOk(match),
+      MarkSnookerLaid() || RecordEscapeAttempt() => const DoublesApplyRejected(
+        'Invalid tactical action state.',
+      ),
+      RecordQuickVisit() => _quickVisit(match, action, visit),
+      SetQuickScoring() || QuickAddPoints() || QuickFoul() || EndQuickFrame() =>
+        const DoublesApplyRejected('Invalid Quick Scoring action.'),
       SafetyShot() => _plainVisitEnd(match),
       MissedPot() => _plainVisitEnd(match),
       DeclareFoul() => _foul(match, action),
@@ -68,6 +158,225 @@ class DoublesTable {
       ConcedeFrame() => _concede(match, action),
     };
   }
+
+  static DoublesApplyResult _quickVisit(
+    DoublesMatch match,
+    RecordQuickVisit action,
+    DoublesVisitPolicy visit,
+  ) {
+    if (visit.alternateAfterPot) {
+      return _quickPot(match, action, visit);
+    }
+    final frame = match.frame;
+    if (action.pottedBall != null) {
+      return const DoublesApplyRejected(
+        'Use one-pot acknowledgement actions only in Alternate Shot.',
+      );
+    }
+    if (frame.freeBall ||
+        frame.respottedBlack ||
+        frame.cueBallInHand && !_isFreshOpeningFrame(frame)) {
+      return const DoublesApplyRejected(
+        'Use detailed scoring for free-ball, re-spotted black, or cue-ball-in-hand states.',
+      );
+    }
+    if (action.points < 0 || action.points > 155) {
+      return const DoublesApplyRejected(
+        'A quick visit must be from 0 to 155 points.',
+      );
+    }
+    switch (action.tableState) {
+      case QuickVisitTableState.redsRemain:
+        if (action.redsRemaining == null ||
+            action.redsRemaining! < 1 ||
+            action.redsRemaining! > frame.reds ||
+            frame.coloursPhase) {
+          return const DoublesApplyRejected(
+            'Enter the actual reds remaining (1–15).',
+          );
+        }
+        break;
+      case QuickVisitTableState.redsAwaitColour:
+        return const DoublesApplyRejected(
+          'A red followed by a colour is recorded one pot at a time in Alternate Shot.',
+        );
+      case QuickVisitTableState.anyColour:
+        if (action.redsRemaining != 0 || frame.coloursPhase) {
+          return const DoublesApplyRejected(
+            'Any-colour state requires zero reds before the colour clearance.',
+          );
+        }
+        break;
+      case QuickVisitTableState.colourClearance:
+        if (action.redsRemaining != 0 ||
+            action.nextColourIndex == null ||
+            action.nextColourIndex! < 0 ||
+            action.nextColourIndex! >= colourSequence.length) {
+          return const DoublesApplyRejected(
+            'Select the next colour in the actual clearance sequence.',
+          );
+        }
+        break;
+    }
+
+    final scored = _addPoints(
+      match,
+      DoublesRotation.teamOf(frame.striker),
+      action.points,
+      player: frame.striker,
+    );
+    final updated = switch (action.tableState) {
+      QuickVisitTableState.redsRemain => scored.frame.copy(
+        reds: action.redsRemaining!,
+        awaitingColour: false,
+        coloursPhase: false,
+      ),
+      QuickVisitTableState.anyColour => scored.frame.copy(
+        reds: 0,
+        awaitingColour: true,
+        coloursPhase: false,
+      ),
+      QuickVisitTableState.colourClearance => scored.frame.copy(
+        reds: 0,
+        awaitingColour: false,
+        coloursPhase: true,
+        nextColourIndex: action.nextColourIndex!,
+      ),
+      QuickVisitTableState.redsAwaitColour => scored.frame,
+    };
+    final closed = _closeBreak(scored.match, updated);
+    final next = DoublesRotation.next(frame.visitStarter);
+    return DoublesApplyOk(
+      closed.copy(
+        frame: closed.frame.copy(
+          striker: next,
+          visitStarter: next,
+          cueBallInHand: false,
+          touching: null,
+          freeBall: false,
+          nominated: null,
+          flukeArmed: false,
+        ),
+      ),
+    );
+  }
+
+  static List<SnookerBall> quickPotOptions(DoublesFrame frame) => [
+    for (final ball in SnookerBall.values)
+      if (_quickPotResult(frame, ball) != null) ball,
+  ];
+
+  static RecordQuickVisit quickPotAction(DoublesFrame frame, SnookerBall ball) {
+    final result = _quickPotResult(frame, ball);
+    if (result == null) {
+      throw ArgumentError(
+        'The selected ball cannot be recorded as a quick pot.',
+      );
+    }
+    return RecordQuickVisit(
+      points: ball.points,
+      pottedBall: ball,
+      tableState: result.tableState,
+      redsRemaining: result.redsRemaining,
+      nextColourIndex: result.nextColourIndex,
+    );
+  }
+
+  static DoublesApplyResult _quickPot(
+    DoublesMatch match,
+    RecordQuickVisit action,
+    DoublesVisitPolicy visit,
+  ) {
+    final frame = match.frame;
+    final ball = action.pottedBall;
+    if (ball == null || action.points != ball.points) {
+      return const DoublesApplyRejected(
+        'A Quick Alternate Shot action must identify one ball and its value.',
+      );
+    }
+    final expected = _quickPotResult(frame, ball);
+    if (expected == null ||
+        action.tableState != expected.tableState ||
+        action.redsRemaining != expected.redsRemaining ||
+        action.nextColourIndex != expected.nextColourIndex) {
+      return const DoublesApplyRejected(
+        'The selected pot does not match the legal ball-on and next table state.',
+      );
+    }
+    if (frame.coloursPhase && ball == SnookerBall.black) {
+      return const DoublesApplyRejected(
+        'Use Detailed scoring for the final black and frame completion.',
+      );
+    }
+    final scored = _addPoints(
+      match,
+      DoublesRotation.teamOf(frame.striker),
+      action.points,
+      player: frame.striker,
+    );
+    final updated = _afterLegalPot(scored.frame, ball);
+    return DoublesApplyOk(
+      _afterPot(scored.match.copy(frame: updated), visit, ball),
+    );
+  }
+
+  static ({
+    QuickVisitTableState tableState,
+    int? redsRemaining,
+    int? nextColourIndex,
+  })?
+  _quickPotResult(DoublesFrame frame, SnookerBall ball) {
+    if (frame.freeBall ||
+        frame.respottedBlack ||
+        frame.cueBallInHand && !_isFreshOpeningFrame(frame)) {
+      return null;
+    }
+    if (frame.coloursPhase) {
+      if (frame.nextColourIndex < 0 ||
+          frame.nextColourIndex >= colourSequence.length) {
+        return null;
+      }
+      final on = colourSequence[frame.nextColourIndex];
+      if (on == SnookerBall.black || ball != on) {
+        return null;
+      }
+      return (
+        tableState: QuickVisitTableState.colourClearance,
+        redsRemaining: 0,
+        nextColourIndex: frame.nextColourIndex + 1,
+      );
+    }
+    if (frame.awaitingColour) {
+      if (!ball.isColour) return null;
+      if (frame.reds > 0) {
+        return (
+          tableState: QuickVisitTableState.redsRemain,
+          redsRemaining: frame.reds,
+          nextColourIndex: null,
+        );
+      }
+      return (
+        tableState: QuickVisitTableState.colourClearance,
+        redsRemaining: 0,
+        nextColourIndex: 0,
+      );
+    }
+    if (ball != SnookerBall.red || frame.reds < 1) return null;
+    return (
+      tableState: QuickVisitTableState.redsAwaitColour,
+      redsRemaining: frame.reds - 1,
+      nextColourIndex: null,
+    );
+  }
+
+  static bool _isFreshOpeningFrame(DoublesFrame frame) =>
+      frame.scores[0] == 0 &&
+      frame.scores[1] == 0 &&
+      frame.reds == 15 &&
+      frame.currentBreak == 0 &&
+      frame.striker == frame.breaker &&
+      !frame.awaitingColour &&
+      !frame.coloursPhase;
 
   static bool _resolves(RefereeDecision pending, SnookerAction action) {
     return switch (pending) {
@@ -238,6 +547,7 @@ class DoublesTable {
     final updated = scored.frame.copy(
       reds: frame.reds - count,
       awaitingColour: true,
+      snookerInPlay: false,
       cueBallInHand: false,
       touching: null,
       flukeArmed: false,
@@ -276,6 +586,7 @@ class DoublesTable {
       cueBallInHand: false,
       touching: null,
       flukeArmed: false,
+      snookerInPlay: false,
     );
     if (next.respottedBlack) {
       return next.copy(blackOnTable: false);
@@ -333,6 +644,7 @@ class DoublesTable {
       cueBallInHand: false,
       touching: null,
       flukeArmed: false,
+      snookerInPlay: false,
     );
     if (pottedOn && on == SnookerBall.red) {
       next = next.copy(reds: next.reds - 1, awaitingColour: true);
@@ -407,7 +719,10 @@ class DoublesTable {
     );
   }
 
-  static DoublesApplyResult _plainVisitEnd(DoublesMatch match) {
+  static DoublesApplyResult _plainVisitEnd(
+    DoublesMatch match, {
+    bool snookerLaid = false,
+  }) {
     final closed = _closeBreak(match, match.frame);
     final next = DoublesRotation.next(closed.frame.visitStarter);
     return DoublesApplyOk(
@@ -421,12 +736,18 @@ class DoublesTable {
           nominated: null,
           awaitingColour: closed.frame.awaitingColour && closed.frame.reds == 0,
           flukeArmed: false,
+          snookerInPlay: snookerLaid || closed.frame.snookerInPlay,
         ),
       ),
     );
   }
 
   static DoublesApplyResult _foul(DoublesMatch match, DeclareFoul action) {
+    if (action.escapeAttempt && !match.frame.snookerInPlay) {
+      return const DoublesApplyRejected(
+        'A failed escape requires an active snooker.',
+      );
+    }
     if (action.kind == FoulKind.wrongBall && action.ballInvolved == null) {
       return const DoublesApplyRejected('Select the ball that was played.');
     }
@@ -626,6 +947,7 @@ class DoublesTable {
           contributions: match.frame.contributions,
           cueBallInHand: source.cueBallInHand,
           touching: source.touching,
+          snookerInPlay: source.snookerInPlay,
           freeBall: false,
           nominated: null,
           pending: RefereeDecision.none,

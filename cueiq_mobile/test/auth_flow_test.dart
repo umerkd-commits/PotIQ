@@ -1,7 +1,10 @@
 import 'package:cueiq_mobile/app/potiq_app.dart';
 import 'package:cueiq_mobile/features/authentication/presentation/register_screen.dart';
 import 'package:cueiq_mobile/features/authentication/presentation/sign_in_screen.dart';
+import 'package:cueiq_mobile/features/authentication/presentation/password_recovery_screen.dart';
 import 'package:cueiq_mobile/features/player_profile/profile_screen.dart';
+import 'package:cueiq_mobile/features/play/play_screen.dart';
+import 'package:cueiq_mobile/features/subscriptions/domain/premium_entitlement.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -48,6 +51,52 @@ void main() {
     expect(find.text('No snooker matches yet.'), findsNothing);
   });
 
+  testWidgets('password recovery requests a reset link', (tester) async {
+    final auth = FakeAuthRepository();
+    await tester.pumpWidget(PotiqApp(authRepository: auth));
+    await tester.tap(find.byKey(SignInScreen.recoverPasswordKey));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(PasswordRecoveryScreen.emailKey),
+      'alex@potiq.app',
+    );
+    await tester.tap(find.byKey(PasswordRecoveryScreen.submitKey));
+    await tester.pumpAndSettle();
+
+    expect(auth.requestedRecoveryEmail, 'alex@potiq.app');
+    expect(
+      find.text(
+        'If an account exists for that email, a reset link has been sent.',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('verified recovery callback allows a new password', (
+    tester,
+  ) async {
+    final auth = FakeAuthRepository();
+    await tester.pumpWidget(PotiqApp(authRepository: auth));
+    await _signIn(tester);
+    auth.beginPasswordRecovery();
+    await tester.pumpAndSettle();
+
+    expect(find.text('Choose a new password'), findsOneWidget);
+    await tester.enterText(
+      find.byKey(SetNewPasswordScreen.passwordKey),
+      'newpassword123',
+    );
+    await tester.enterText(
+      find.byKey(SetNewPasswordScreen.confirmationKey),
+      'newpassword123',
+    );
+    await tester.tap(find.byKey(SetNewPasswordScreen.submitKey));
+    await tester.pumpAndSettle();
+
+    expect(auth.updatedPassword, 'newpassword123');
+    expect(find.text('Hello, Alex Player'), findsOneWidget);
+  });
+
   testWidgets('sign in opens the home dashboard', (tester) async {
     await tester.pumpWidget(PotiqApp(authRepository: FakeAuthRepository()));
     await _signIn(tester);
@@ -68,9 +117,21 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Standard Snooker'), findsWidgets);
-    await tester.scrollUntilVisible(find.text('American 8-ball'), 200);
-    expect(find.text('American 8-ball'), findsOneWidget);
-    expect(find.text('Not available yet.'), findsWidgets);
+    for (final mode in const [
+      'Standard Snooker',
+      'Doubles Snooker',
+      'Century',
+      'Team Century',
+      'Shootout',
+      'Points Mode',
+    ]) {
+      await tester.scrollUntilVisible(find.text(mode), 180);
+      expect(find.text(mode), findsOneWidget);
+    }
+    await tester.scrollUntilVisible(find.byKey(PlayScreen.startPointsKey), 180);
+    await tester.tap(find.byKey(PlayScreen.startPointsKey));
+    await tester.pumpAndSettle();
+    expect(find.text('Unlock Points Mode with PotIQ Premium.'), findsOneWidget);
   });
 
   testWidgets('registration opens the profile identity', (tester) async {
@@ -106,6 +167,33 @@ void main() {
     expect(find.text('sam@potiq.app'), findsOneWidget);
   });
 
+  testWidgets('registration does not automatically start a Premium trial', (
+    tester,
+  ) async {
+    final auth = FakeAuthRepository();
+    final billing = _NoAutomaticTrialRepository();
+    await tester.pumpWidget(
+      PotiqApp(authRepository: auth, premiumRepository: billing),
+    );
+    await tester.tap(find.byKey(SignInScreen.createAccountKey));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(RegisterScreen.nameKey), 'Sam Cue');
+    await tester.enterText(find.byKey(RegisterScreen.usernameKey), 'sam_cue');
+    await tester.enterText(
+      find.byKey(RegisterScreen.emailKey),
+      'sam@potiq.app',
+    );
+    await tester.enterText(
+      find.byKey(RegisterScreen.passwordKey),
+      'longenough',
+    );
+    await tester.tap(find.byKey(RegisterScreen.submitKey));
+    await tester.pumpAndSettle();
+
+    expect(billing.purchaseCount, 0);
+    expect(billing.lastEntitlement?.access, PremiumAccess.none);
+  });
+
   testWidgets('log out returns to sign in', (tester) async {
     await tester.pumpWidget(PotiqApp(authRepository: FakeAuthRepository()));
     await _signIn(tester);
@@ -127,6 +215,34 @@ void main() {
 
     expect(find.text('Sign in to your player account.'), findsOneWidget);
   });
+}
+
+class _NoAutomaticTrialRepository implements PremiumSubscriptionRepository {
+  var purchaseCount = 0;
+  PremiumEntitlement? lastEntitlement;
+
+  @override
+  Future<List<PremiumProduct>> loadProducts() async => const [];
+
+  @override
+  Future<PremiumEntitlement> refreshEntitlement() async {
+    lastEntitlement = PremiumEntitlement.fromTrustedService({
+      'state': 'none',
+      'active': false,
+    });
+    return lastEntitlement!;
+  }
+
+  @override
+  Future<void> purchase(String productId) async {
+    purchaseCount++;
+  }
+
+  @override
+  Future<void> restorePurchases() async {}
+
+  @override
+  Future<void> manageSubscription() async {}
 }
 
 Future<void> _signIn(WidgetTester tester) async {

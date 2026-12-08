@@ -9,11 +9,16 @@ abstract class DoublesRepository {
   Future<DoublesMatchRecord> startMatch({
     required String createdBy,
     required DoublesMode mode,
+    DoublesScoringMethod scoringMethod = DoublesScoringMethod.detailed,
     required int bestOf,
     required List<DoublesPlayer> players,
   });
 
-  Future<DoublesCommit> commit(DoublesMatchRecord match, SnookerAction action);
+  Future<DoublesCommit> commit(
+    DoublesMatchRecord match,
+    SnookerAction action, {
+    int? shotDurationMs,
+  });
 
   Future<DoublesCommit> undo(DoublesMatchRecord match);
 
@@ -33,7 +38,8 @@ class LocalDoublesRepository implements DoublesRepository {
   final DoublesStore v2;
   final DoublesRemote? remote;
 
-  static const pendingNotice = 'Saved on this phone. It will sync when the connection is available.';
+  static const pendingNotice =
+      'Saved on this phone. It will sync when the connection is available.';
 
   DoublesStore _store(DoublesMode mode) => mode == DoublesMode.v1 ? v1 : v2;
 
@@ -41,6 +47,7 @@ class LocalDoublesRepository implements DoublesRepository {
   Future<DoublesMatchRecord> startMatch({
     required String createdBy,
     required DoublesMode mode,
+    DoublesScoringMethod scoringMethod = DoublesScoringMethod.detailed,
     required int bestOf,
     required List<DoublesPlayer> players,
   }) async {
@@ -59,6 +66,7 @@ class LocalDoublesRepository implements DoublesRepository {
       id: newEntityId(),
       createdBy: createdBy,
       mode: mode,
+      scoringMethod: scoringMethod,
       bestOf: bestOf,
       players: playersWithGuests,
       frameId: newEntityId(),
@@ -74,8 +82,15 @@ class LocalDoublesRepository implements DoublesRepository {
   }
 
   @override
-  Future<DoublesCommit> commit(DoublesMatchRecord match, SnookerAction action) {
-    return _record(match, DoublesBook.commit(match, action));
+  Future<DoublesCommit> commit(
+    DoublesMatchRecord match,
+    SnookerAction action, {
+    int? shotDurationMs,
+  }) {
+    return _record(
+      match,
+      DoublesBook.commit(match, action, shotDurationMs: shotDurationMs),
+    );
   }
 
   @override
@@ -83,7 +98,10 @@ class LocalDoublesRepository implements DoublesRepository {
     return _record(match, DoublesBook.undo(match));
   }
 
-  Future<DoublesCommit> _record(DoublesMatchRecord before, DoublesCommit result) async {
+  Future<DoublesCommit> _record(
+    DoublesMatchRecord before,
+    DoublesCommit result,
+  ) async {
     final saved = result.match;
     if (saved == null) {
       return result;
@@ -109,7 +127,10 @@ class LocalDoublesRepository implements DoublesRepository {
   }
 
   @override
-  Future<List<DoublesMatchRecord>> listMatches(String userId, DoublesMode mode) async {
+  Future<List<DoublesMatchRecord>> listMatches(
+    String userId,
+    DoublesMode mode,
+  ) async {
     List<DoublesMatchRecord> remoteMatches = const [];
     Object? remoteError;
     final server = remote;
@@ -121,12 +142,15 @@ class LocalDoublesRepository implements DoublesRepository {
       }
     }
     final local = await _store(mode).loadAll();
-    final byId = <String, DoublesMatchRecord>{for (final match in remoteMatches) match.id: match};
+    final byId = <String, DoublesMatchRecord>{
+      for (final match in remoteMatches) match.id: match,
+    };
     for (final snapshot in local) {
       byId[snapshot.match.id] = _merge(byId[snapshot.match.id], snapshot);
     }
     final visible = byId.values.where((match) {
-      return match.createdBy == userId || match.players.any((player) => player.userId == userId);
+      return match.createdBy == userId ||
+          match.players.any((player) => player.userId == userId);
     }).toList();
     for (final match in visible) {
       final snapshot = _snapshotFor(local, match.id);
@@ -135,12 +159,15 @@ class LocalDoublesRepository implements DoublesRepository {
           .expand((item) => item.events)
           .map((event) => event.id)
           .toSet();
-      final known = snapshot?.match.events.map((event) => event.id).toSet() ?? const {};
+      final known =
+          snapshot?.match.events.map((event) => event.id).toSet() ?? const {};
       await _store(mode).save(
         DoublesSnapshot.capture(
           match,
           previous: snapshot?.records ?? const [],
-          matchUploaded: snapshot?.matchUploaded == true || remoteMatches.any((item) => item.id == match.id),
+          matchUploaded:
+              snapshot?.matchUploaded == true ||
+              remoteMatches.any((item) => item.id == match.id),
           adoptedEventIds: remoteEvents.difference(known),
         ),
       );
@@ -152,7 +179,11 @@ class LocalDoublesRepository implements DoublesRepository {
     final refreshed = await _store(mode).loadAll();
     final results = refreshed
         .map((snapshot) => snapshot.match)
-        .where((match) => match.createdBy == userId || match.players.any((player) => player.userId == userId))
+        .where(
+          (match) =>
+              match.createdBy == userId ||
+              match.players.any((player) => player.userId == userId),
+        )
         .toList();
     results.sort((a, b) => b.startedAt.compareTo(a.startedAt));
     return results;
@@ -178,8 +209,10 @@ class LocalDoublesRepository implements DoublesRepository {
       return null;
     }
     final merged = _merge(remoteMatch, local);
-    final known = local?.match.events.map((event) => event.id).toSet() ?? const {};
-    final remoteIds = remoteMatch?.events.map((event) => event.id).toSet() ?? const {};
+    final known =
+        local?.match.events.map((event) => event.id).toSet() ?? const {};
+    final remoteIds =
+        remoteMatch?.events.map((event) => event.id).toSet() ?? const {};
     await _store(merged.mode).save(
       DoublesSnapshot.capture(
         merged,
@@ -235,6 +268,7 @@ class LocalDoublesRepository implements DoublesRepository {
       id: match.id,
       createdBy: match.createdBy,
       mode: match.mode,
+      scoringMethod: match.scoringMethod,
       bestOf: match.bestOf,
       players: match.players,
       startedAt: match.startedAt,
@@ -256,17 +290,23 @@ class LocalDoublesRepository implements DoublesRepository {
       id: match.id,
       createdBy: match.createdBy,
       mode: match.mode,
+      scoringMethod: match.scoringMethod,
       bestOf: match.bestOf,
       players: match.players,
       startedAt: match.startedAt,
-      endedAt: DoublesBook.replay(match.mode, match.bestOf, events).matchOver ? match.endedAt ?? events.last.createdAt : null,
+      endedAt: DoublesBook.replay(match.mode, match.bestOf, events).matchOver
+          ? match.endedAt ?? events.last.createdAt
+          : null,
       state: DoublesBook.replay(match.mode, match.bestOf, events),
       events: events,
       frameIds: match.frameIds,
     );
   }
 
-  DoublesMatchRecord _merge(DoublesMatchRecord? remoteMatch, DoublesSnapshot? local) {
+  DoublesMatchRecord _merge(
+    DoublesMatchRecord? remoteMatch,
+    DoublesSnapshot? local,
+  ) {
     if (local == null) {
       return remoteMatch!;
     }
@@ -285,22 +325,39 @@ class LocalDoublesRepository implements DoublesRepository {
       }
     }
     final frameIds = {...remoteMatch.frameIds, ...local.match.frameIds};
-    final state = DoublesBook.replay(local.match.mode, local.match.bestOf, events);
+    final state = DoublesBook.replay(
+      local.match.mode,
+      local.match.bestOf,
+      events,
+    );
     return DoublesMatchRecord(
       id: local.match.id,
       createdBy: local.match.createdBy,
       mode: local.match.mode,
+      scoringMethod:
+          local.match.scoringMethod == DoublesScoringMethod.quick ||
+              remoteMatch.scoringMethod == DoublesScoringMethod.quick ||
+              remoteMatch.events.any(
+                (event) => event.action is RecordQuickVisit,
+              )
+          ? DoublesScoringMethod.quick
+          : DoublesScoringMethod.detailed,
       bestOf: local.match.bestOf,
       players: local.match.players,
       startedAt: local.match.startedAt,
-      endedAt: state.matchOver ? (local.match.endedAt ?? remoteMatch.endedAt) : null,
+      endedAt: state.matchOver
+          ? (local.match.endedAt ?? remoteMatch.endedAt)
+          : null,
       state: state,
       events: events,
       frameIds: frameIds,
     );
   }
 
-  DoublesSnapshot? _snapshotFor(List<DoublesSnapshot> snapshots, String matchId) {
+  DoublesSnapshot? _snapshotFor(
+    List<DoublesSnapshot> snapshots,
+    String matchId,
+  ) {
     for (final snapshot in snapshots) {
       if (snapshot.match.id == matchId) {
         return snapshot;
@@ -317,6 +374,7 @@ class MemoryDoublesRepository implements DoublesRepository {
   Future<DoublesMatchRecord> startMatch({
     required String createdBy,
     required DoublesMode mode,
+    DoublesScoringMethod scoringMethod = DoublesScoringMethod.detailed,
     required int bestOf,
     required List<DoublesPlayer> players,
   }) async {
@@ -324,11 +382,17 @@ class MemoryDoublesRepository implements DoublesRepository {
       id: newEntityId(),
       createdBy: createdBy,
       mode: mode,
+      scoringMethod: scoringMethod,
       bestOf: bestOf,
       players: [
         for (final player in players)
           player.isGuest && player.guestId == null
-              ? DoublesPlayer(slot: player.slot, displayName: player.displayName, isGuest: true, guestId: newEntityId())
+              ? DoublesPlayer(
+                  slot: player.slot,
+                  displayName: player.displayName,
+                  isGuest: true,
+                  guestId: newEntityId(),
+                )
               : player,
       ],
       frameId: newEntityId(),
@@ -339,8 +403,16 @@ class MemoryDoublesRepository implements DoublesRepository {
   }
 
   @override
-  Future<DoublesCommit> commit(DoublesMatchRecord match, SnookerAction action) async {
-    final result = DoublesBook.commit(match, action);
+  Future<DoublesCommit> commit(
+    DoublesMatchRecord match,
+    SnookerAction action, {
+    int? shotDurationMs,
+  }) async {
+    final result = DoublesBook.commit(
+      match,
+      action,
+      shotDurationMs: shotDurationMs,
+    );
     _replace(result.match);
     return result;
   }
@@ -363,8 +435,13 @@ class MemoryDoublesRepository implements DoublesRepository {
   }
 
   @override
-  Future<List<DoublesMatchRecord>> listMatches(String userId, DoublesMode mode) async {
-    return matches.where((match) => match.mode == mode && match.createdBy == userId).toList();
+  Future<List<DoublesMatchRecord>> listMatches(
+    String userId,
+    DoublesMode mode,
+  ) async {
+    return matches
+        .where((match) => match.mode == mode && match.createdBy == userId)
+        .toList();
   }
 
   @override

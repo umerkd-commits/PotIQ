@@ -5,22 +5,36 @@ import '../../authentication/auth_repository.dart';
 import '../data/match_records.dart';
 import '../data/match_repository.dart';
 import '../data/supabase_match_repository.dart';
+import '../domain/snooker_actions.dart';
 import '../domain/snooker_stats.dart';
+import '../../subscriptions/domain/premium_entitlement.dart';
 import 'match_detail_screen.dart';
 import 'player_avatar.dart';
 
 class MatchHistoryScreen extends StatefulWidget {
-  const MatchHistoryScreen({super.key, required this.account, required this.repository});
+  const MatchHistoryScreen({
+    super.key,
+    required this.account,
+    required this.repository,
+    this.hasPremiumAccess = false,
+    this.onPremiumRequired,
+    this.onOpenSharedMatches,
+  });
 
   final PlayerAccount account;
   final MatchRepository repository;
+  final bool hasPremiumAccess;
+  final ValueChanged<PremiumFeature>? onPremiumRequired;
+  final VoidCallback? onOpenSharedMatches;
 
   @override
   State<MatchHistoryScreen> createState() => _MatchHistoryScreenState();
 }
 
 class _MatchHistoryScreenState extends State<MatchHistoryScreen> {
-  late Future<List<SnookerMatch>> _matches = widget.repository.listMatches(widget.account.id);
+  late Future<List<SnookerMatch>> _matches = widget.repository.listMatches(
+    widget.account.id,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -37,22 +51,49 @@ class _MatchHistoryScreenState extends State<MatchHistoryScreen> {
             final message = error is MatchStorageException
                 ? error.message
                 : 'Matches could not be loaded.';
-            return Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(message)));
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(message),
+              ),
+            );
           }
           final matches = snapshot.data ?? const [];
-          if (matches.isEmpty) {
+          if (matches.isEmpty && widget.onOpenSharedMatches == null) {
             return const Center(child: Text('No snooker matches yet.'));
           }
-          final stats = PlayerStatistics.fromMatches(matches, 'user:${widget.account.id}');
+          if (matches.isEmpty) {
+            return ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(8, 12, 8, 16),
+                  child: Text('No local snooker matches yet.'),
+                ),
+                _sharedHistoryTile(),
+              ],
+            );
+          }
+          final stats = PlayerStatistics.fromMatches(
+            matches,
+            'user:${widget.account.id}',
+          );
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              _Summary(stats: stats),
-              const SizedBox(height: 12),
+              if (widget.onOpenSharedMatches != null) ...[
+                _sharedHistoryTile(),
+                const SizedBox(height: 12),
+              ],
+              if (widget.hasPremiumAccess) ...[
+                _Summary(stats: stats),
+                const SizedBox(height: 12),
+              ],
               for (final match in matches)
                 _HistoryTile(
                   match: match,
                   accountId: widget.account.id,
+                  showAdvanced: widget.hasPremiumAccess,
                   onOpen: () async {
                     await Navigator.of(context).push(
                       MaterialPageRoute<void>(
@@ -60,10 +101,16 @@ class _MatchHistoryScreenState extends State<MatchHistoryScreen> {
                           match: match,
                           repository: widget.repository,
                           account: widget.account,
+                          hasPremiumAccess: widget.hasPremiumAccess,
+                          onPremiumRequired: widget.onPremiumRequired,
                         ),
                       ),
                     );
-                    setState(() => _matches = widget.repository.listMatches(widget.account.id));
+                    setState(
+                      () => _matches = widget.repository.listMatches(
+                        widget.account.id,
+                      ),
+                    );
                   },
                 ),
             ],
@@ -72,6 +119,20 @@ class _MatchHistoryScreenState extends State<MatchHistoryScreen> {
       ),
     );
   }
+
+  Widget _sharedHistoryTile() => Card(
+    child: ListTile(
+      key: const Key('snooker-shared-history'),
+      leading: const Icon(Icons.groups_outlined),
+      title: const Text('Shared match history'),
+      subtitle: const Text('Open your completed and live multiplayer matches.'),
+      trailing: const Icon(
+        Icons.chevron_right,
+        color: PotiqColors.textSecondary,
+      ),
+      onTap: widget.onOpenSharedMatches,
+    ),
+  );
 }
 
 class _Summary extends StatelessWidget {
@@ -90,6 +151,8 @@ class _Summary extends StatelessWidget {
           '${win == null ? '' : ' · ${(win * 100).toStringAsFixed(0)}%'}'
           '\nFrames ${stats.framesWon}-${stats.framesLost}'
           ' · Highest break ${stats.highestBreak}'
+          '\nSnookers ${stats.snookersLaid} · Escapes '
+          '${stats.successfulEscapes}/${stats.escapeAttempts}'
           ' · Fouls ${stats.fouls} · Safeties ${stats.safeties}',
         ),
       ),
@@ -98,10 +161,16 @@ class _Summary extends StatelessWidget {
 }
 
 class _HistoryTile extends StatelessWidget {
-  const _HistoryTile({required this.match, required this.accountId, required this.onOpen});
+  const _HistoryTile({
+    required this.match,
+    required this.accountId,
+    required this.showAdvanced,
+    required this.onOpen,
+  });
 
   final SnookerMatch match;
   final String accountId;
+  final bool showAdvanced;
   final VoidCallback onOpen;
 
   @override
@@ -129,15 +198,23 @@ class _HistoryTile extends StatelessWidget {
         leading: PlayerAvatar(
           name: opponent.displayName,
           imageUrl: opponent.avatarUrl,
+          avatarId: opponent.avatarId,
           guest: opponent.isGuest,
         ),
-        title: Text('${match.player(0).displayName} v ${match.player(1).displayName}'),
+        title: Text(
+          '${match.player(0).displayName} v ${match.player(1).displayName}',
+        ),
         subtitle: Text(
-          '${_date(match.startedAt)} · $result · Frames $frames\n'
-          'Highest break ${match.state.highestBreak} · ${_duration(duration)}',
+          '${_date(match.startedAt)} · $result · Frames $frames · '
+          '${match.usesQuickScoring ? 'Quick Scoring' : 'Detailed Scoring'}\n'
+          '${showAdvanced && match.events.any((event) => event.action is PotBall || event.action is PotMultipleReds) ? 'Highest break ${match.state.highestBreak} · ' : ''}'
+          '${_duration(duration)}',
         ),
         isThreeLine: true,
-        trailing: const Icon(Icons.chevron_right, color: PotiqColors.textSecondary),
+        trailing: const Icon(
+          Icons.chevron_right,
+          color: PotiqColors.textSecondary,
+        ),
         onTap: onOpen,
       ),
     );

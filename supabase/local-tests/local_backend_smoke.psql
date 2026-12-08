@@ -1,0 +1,471 @@
+-- Rollback-only integration smoke tests for the isolated local Supabase DB.
+-- Run with: docker exec -i supabase_db_CueIQ psql -U postgres -d postgres
+--   -v ON_ERROR_STOP=1 < supabase/local-tests/local_backend_smoke.psql
+begin;
+
+do $$ begin
+  if (
+    select count(*) from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public'
+      and tablename in ('live_matches', 'live_match_participants', 'live_match_events')
+  ) <> 3 then
+    raise exception 'All live-match tables must be published for realtime updates';
+  end if;
+end $$;
+do $$ begin
+  if public.live_match_capacity('snooker_standard') <> 2
+     or public.live_match_capacity('snooker_doubles_v1') <> 4
+     or public.live_match_capacity('century') <> 10
+     or public.live_match_capacity('team_century') <> 8
+     or public.live_match_capacity('shootout') <> 2
+     or public.live_match_capacity('points') <> 12 then
+    raise exception 'Live-match mode capacity mapping is incorrect';
+  end if;
+  if public.live_match_roster_is_valid('team_century', 3)
+     or not public.live_match_roster_is_valid('team_century', 4)
+     or not public.live_match_roster_is_valid('points', 12)
+     or public.live_match_roster_is_valid('points', 13) then
+    raise exception 'Mode-specific start roster rules are incorrect';
+  end if;
+end $$;
+
+insert into auth.users (id, aud, role, email, email_confirmed_at, created_at, updated_at, raw_user_meta_data)
+values
+  ('10000000-0000-4000-8000-000000000001', 'authenticated', 'authenticated', 'local-test-a@potiq.invalid', now(), now(), now(), '{"display_name":"Local Test A","username":"local_test_a"}'),
+  ('10000000-0000-4000-8000-000000000002', 'authenticated', 'authenticated', 'local-test-b@potiq.invalid', now(), now(), now(), '{"display_name":"Local Test B","username":"local_test_b"}'),
+  ('10000000-0000-4000-8000-000000000003', 'authenticated', 'authenticated', 'local-test-c@potiq.invalid', now(), now(), now(), '{"display_name":"Local Test C","username":"local_test_c"}'),
+  ('10000000-0000-4000-8000-000000000004', 'authenticated', 'authenticated', 'local-test-free@potiq.invalid', now(), now(), now(), '{"display_name":"Local Test Free","username":"local_test_free"}');
+
+-- Trusted local fixtures only. These rows simulate server-verified access;
+-- they are not store transactions and are rolled back with the test.
+insert into public.premium_subscription_entitlements (
+  user_id, store, plan_key, product_id, store_transaction_id,
+  original_transaction_id, state, verified_at, expires_at
+) values
+  ('10000000-0000-4000-8000-000000000001', 'google', 'monthly', 'local-test-monthly', 'local-test-txn-a', 'local-test-original-a', 'active', now(), now() + interval '1 day'),
+  ('10000000-0000-4000-8000-000000000002', 'google', 'monthly', 'local-test-monthly', 'local-test-txn-b', 'local-test-original-b', 'active', now(), now() + interval '1 day'),
+  ('10000000-0000-4000-8000-000000000003', 'google', 'monthly', 'local-test-monthly', 'local-test-txn-c', 'local-test-original-c', 'active', now(), now() + interval '1 day');
+
+do $$ begin
+  if (select count(*) from public.profiles where id in (
+    '10000000-0000-4000-8000-000000000001',
+    '10000000-0000-4000-8000-000000000002',
+    '10000000-0000-4000-8000-000000000003'
+  )) <> 3 then
+    raise exception 'Auth signup must provision a public profile for every player';
+  end if;
+  if (select count(*) from public.profiles where id = '10000000-0000-4000-8000-000000000004') <> 1 then
+    raise exception 'Auth signup must provision a Free test profile';
+  end if;
+end $$;
+
+-- Profile edits use the existing account validators, reject case-insensitive
+-- collisions, and update the public profile plus Auth metadata atomically.
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000004', true);
+select set_config('request.jwt.claims', '{"sub":"10000000-0000-4000-8000-000000000004","role":"authenticated"}', true);
+do $$ declare edited record; begin
+  select * into edited from public.update_my_profile('Updated Local Free', 'Local_Test_Free');
+  if edited.display_name <> 'Updated Local Free' or edited.username <> 'Local_Test_Free' then
+    raise exception 'Profile update RPC returned an incorrect identity';
+  end if;
+  begin
+    perform * from public.update_my_profile('Collision', 'LOCAL_TEST_A');
+    raise exception 'Case-insensitive duplicate username was accepted';
+  exception when unique_violation then null;
+  end;
+end $$;
+reset role;
+do $$ begin
+  if (select display_name from public.profiles where id = '10000000-0000-4000-8000-000000000004')
+       <> 'Updated Local Free'
+     or (select username from public.profiles where id = '10000000-0000-4000-8000-000000000004')
+       <> 'Local_Test_Free'
+     or (select raw_user_meta_data->>'username' from auth.users where id = '10000000-0000-4000-8000-000000000004')
+       <> 'Local_Test_Free' then
+    raise exception 'Public and Auth profile identities were not updated together';
+  end if;
+end $$;
+
+-- The unentitled account cannot create/join lobbies or use Friends discovery,
+-- while its essential privacy and blocking controls remain available.
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000004', true);
+select set_config('request.jwt.claims', '{"sub":"10000000-0000-4000-8000-000000000004","role":"authenticated"}', true);
+do $$ begin
+  if public.has_active_premium_access()
+     or public.my_premium_entitlement()->>'state' <> 'none' then
+    raise exception 'Unentitled account did not resolve to the Free status';
+  end if;
+  begin
+    perform public.create_live_match('snooker_standard', '{}', '{}', repeat('d',64), repeat('e',64), now() + interval '1 hour');
+    raise exception 'Free account created a shared match';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.join_live_match(repeat('a',64), null);
+    raise exception 'Free account attempted to join shared multiplayer';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform * from public.search_players('local');
+    raise exception 'Free account searched for players';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.send_friend_request('10000000-0000-4000-8000-000000000001');
+    raise exception 'Free account sent a friend request';
+  exception when insufficient_privilege then null;
+  end;
+  perform public.update_my_visibility('private', 'private', 'private', 'private', 'private');
+  perform public.block_player('10000000-0000-4000-8000-000000000001');
+  if (select count(*) from public.list_blocked_players()) <> 1 then
+    raise exception 'Free account lost access to its safety block list';
+  end if;
+  perform public.unblock_player('10000000-0000-4000-8000-000000000001');
+end $$;
+reset role;
+
+insert into public.premium_subscription_entitlements (
+  user_id, store, plan_key, product_id, store_transaction_id,
+  original_transaction_id, state, verified_at, expires_at
+) values (
+  '10000000-0000-4000-8000-000000000004', 'apple', 'monthly',
+  'local-test-retry', 'local-test-retry-txn', 'local-test-retry-original',
+  'billing_retry', now(), now() + interval '1 day'
+);
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000004', true);
+select set_config('request.jwt.claims', '{"sub":"10000000-0000-4000-8000-000000000004","role":"authenticated"}', true);
+do $$ begin
+  if public.has_active_premium_access()
+     or public.my_premium_entitlement()->>'active' <> 'false' then
+    raise exception 'Billing retry without confirmed grace must not grant Premium access';
+  end if;
+end $$;
+reset role;
+
+-- Store-confirmed billing grace retains access until the verified grace expiry;
+-- a generic billing-retry state is not treated as active.
+update public.premium_subscription_entitlements
+set state = 'grace_period', updated_at = now()
+where user_id = '10000000-0000-4000-8000-000000000003';
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000003', true);
+select set_config('request.jwt.claims', '{"sub":"10000000-0000-4000-8000-000000000003","role":"authenticated"}', true);
+do $$ begin
+  if not public.has_active_premium_access()
+     or public.my_premium_entitlement()->>'state' <> 'grace_period'
+     or public.my_premium_entitlement()->>'active' <> 'true' then
+    raise exception 'A verified future billing grace period must retain Premium access';
+  end if;
+end $$;
+reset role;
+
+-- Create a legacy completed result and verify that all participant privacy
+-- settings gate public reads while match participants retain access.
+insert into public.matches (id, created_by, game_mode, best_of, status, winner_slot)
+values ('20000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', 'snooker_standard', 1, 'completed', 0);
+insert into public.match_participants (id, match_id, slot, user_id, display_name, is_guest)
+values
+ ('30000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', 0, '10000000-0000-4000-8000-000000000001', 'Local Test A', false),
+ ('30000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000001', 1, '10000000-0000-4000-8000-000000000002', 'Local Test B', false);
+update public.profiles set match_results_visibility = 'public'
+where id in ('10000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000002');
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000003', true);
+select set_config('request.jwt.claims', '{"sub":"10000000-0000-4000-8000-000000000003","role":"authenticated"}', true);
+do $$ begin
+  if (select count(*) from public.matches where id = '20000000-0000-4000-8000-000000000001') <> 1 then
+    raise exception 'Public completed results should be readable when every participant permits them';
+  end if;
+end $$;
+reset role;
+
+update public.profiles set match_results_visibility = 'private'
+where id = '10000000-0000-4000-8000-000000000002';
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000003', true);
+select set_config('request.jwt.claims', '{"sub":"10000000-0000-4000-8000-000000000003","role":"authenticated"}', true);
+do $$ begin
+  if (select count(*) from public.matches where id = '20000000-0000-4000-8000-000000000001') <> 0 then
+    raise exception 'Private results must not be visible to a non-participant';
+  end if;
+end $$;
+reset role;
+
+-- Restore public results, create a shared Points lobby, approve a late join,
+-- and exercise RLS, roles, idempotency, and stale sequence validation.
+update public.profiles set match_results_visibility = 'public'
+where id = '10000000-0000-4000-8000-000000000002';
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000001', true);
+select set_config('request.jwt.claims', '{"sub":"10000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+select public.create_live_match('points', '{"players":2}', '{}', repeat('a',64), repeat('b',64), now() + interval '1 hour');
+do $$ begin
+  begin
+    perform public.create_live_match('points', '{}', '{"scores":{"forged":999}}', repeat('e',64), repeat('f',64), now() + interval '1 hour');
+    raise exception 'Client-supplied score projection was accepted as the initial state';
+  exception when check_violation then null;
+  end;
+end $$;
+reset role;
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000002', true);
+select set_config('request.jwt.claims', '{"sub":"10000000-0000-4000-8000-000000000002","role":"authenticated"}', true);
+do $$ declare result jsonb; begin
+  result := public.join_live_match(repeat('a',64), null);
+  if result->>'approval_status' <> 'pending' then raise exception 'Join must be pending approval'; end if;
+  if (select count(*) from public.live_matches) <> 0 then raise exception 'Pending joiner must not read live match data'; end if;
+end $$;
+reset role;
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000003', true);
+select set_config('request.jwt.claims', '{"sub":"10000000-0000-4000-8000-000000000003","role":"authenticated"}', true);
+do $$ declare result jsonb; begin
+  result := public.join_live_match(repeat('a',64), null);
+  if result->>'approval_status' <> 'pending' then
+    raise exception 'Second Points join request must be pending approval';
+  end if;
+end $$;
+reset role;
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000001', true);
+select set_config('request.jwt.claims', '{"sub":"10000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+do $$ declare v_match_id uuid; begin
+  select id into v_match_id from public.live_matches where game_mode = 'points'
+    and created_by = '10000000-0000-4000-8000-000000000001';
+  perform public.approve_live_match_join(v_match_id, '10000000-0000-4000-8000-000000000002', true);
+  perform public.approve_live_match_join(v_match_id, '10000000-0000-4000-8000-000000000003', true);
+  if has_function_privilege('authenticated', 'public.start_live_match(uuid)', 'EXECUTE') then
+    raise exception 'Authenticated clients must not start a shared match with an unvalidated snapshot';
+  end if;
+  if has_function_privilege(
+    'authenticated',
+    'public.append_live_match_event(uuid,bigint,uuid,text,jsonb,uuid)',
+    'EXECUTE'
+  ) then
+    raise exception 'Untrusted client event append must remain disabled until a trusted reducer is integrated';
+  end if;
+  perform public.set_live_match_role(v_match_id, '10000000-0000-4000-8000-000000000002', 'viewer');
+  perform public.set_live_match_role(v_match_id, '10000000-0000-4000-8000-000000000003', 'scorer');
+end $$;
+reset role;
+
+-- Personal history synchronization is account-scoped, idempotent and
+-- compare-and-swap. Divergent or stale revisions are returned, never lost.
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000001', true);
+select set_config('request.jwt.claims', '{"sub":"10000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+do $$ declare result jsonb; first_payload jsonb; next_payload jsonb; begin
+  first_payload := '{"id":"60000000-0000-4000-8000-000000000001","createdBy":"10000000-0000-4000-8000-000000000001","events":[{"id":"70000000-0000-4000-8000-000000000001"}]}'::jsonb;
+  next_payload := '{"id":"60000000-0000-4000-8000-000000000001","createdBy":"10000000-0000-4000-8000-000000000001","events":[{"id":"70000000-0000-4000-8000-000000000001"},{"id":"70000000-0000-4000-8000-000000000002"}]}'::jsonb;
+  result := public.sync_personal_match_archive(
+    '60000000-0000-4000-8000-000000000001', 'century', first_payload, null
+  );
+  if result->>'status' <> 'stored' or result->>'revision' <> '1' then
+    raise exception 'First personal archive write was not stored at revision one';
+  end if;
+  result := public.sync_personal_match_archive(
+    '60000000-0000-4000-8000-000000000001', 'century', first_payload, null
+  );
+  if result->>'status' <> 'unchanged' or result->>'revision' <> '1' then
+    raise exception 'An identical retry was not deduplicated';
+  end if;
+  result := public.sync_personal_match_archive(
+    '60000000-0000-4000-8000-000000000001', 'century', next_payload, 1
+  );
+  if result->>'status' <> 'stored' or result->>'revision' <> '2' then
+    raise exception 'A current revision did not advance through compare-and-swap';
+  end if;
+  result := public.sync_personal_match_archive(
+    '60000000-0000-4000-8000-000000000001', 'century', first_payload, 1
+  );
+  if result->>'status' <> 'conflict' or result->>'revision' <> '2'
+     or result->'payload' <> next_payload then
+    raise exception 'A stale update overwrote the latest personal archive';
+  end if;
+  if (select count(*) from public.personal_match_archives
+      where match_id = '60000000-0000-4000-8000-000000000001') <> 1 then
+    raise exception 'Personal archive retry created duplicate rows';
+  end if;
+end $$;
+reset role;
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000002', true);
+select set_config('request.jwt.claims', '{"sub":"10000000-0000-4000-8000-000000000002","role":"authenticated"}', true);
+do $$ begin
+  if exists (select 1 from public.personal_match_archives
+             where match_id = '60000000-0000-4000-8000-000000000001') then
+    raise exception 'Another account could read a private history archive';
+  end if;
+end $$;
+reset role;
+
+set local role service_role;
+select set_config('request.jwt.claim.role', 'service_role', true);
+do $$ declare v_match_id uuid; v_seq bigint; v_result jsonb; begin
+  select id into v_match_id from public.live_matches where game_mode = 'points'
+    and created_by = '10000000-0000-4000-8000-000000000001';
+  perform public.start_live_match_trusted(
+    v_match_id,
+    '10000000-0000-4000-8000-000000000001',
+    '{"version":1,"mode":"points","test_opening":true}'::jsonb,
+    '50000000-0000-4000-8000-000000000001',
+    repeat('a', 64)
+  );
+  select sequence_no into v_seq from public.live_matches where id = v_match_id;
+  v_result := public.append_trusted_live_match_event(
+    v_match_id, v_seq, '10000000-0000-4000-8000-000000000001',
+    '50000000-0000-4000-8000-000000000011',
+    '{"type":"boundary_test"}'::jsonb,
+    '{"type":"boundary_test"}'::jsonb,
+    null, false
+  );
+  if v_result->>'duplicate' <> 'false' then
+    raise exception 'Trusted event append did not create the first event';
+  end if;
+  v_result := public.append_trusted_live_match_event(
+    v_match_id, v_seq, '10000000-0000-4000-8000-000000000001',
+    '50000000-0000-4000-8000-000000000011',
+    '{"type":"boundary_test"}'::jsonb,
+    '{"type":"boundary_test"}'::jsonb,
+    null, false
+  );
+  if v_result->>'duplicate' <> 'true' then
+    raise exception 'Trusted event retry was not idempotent';
+  end if;
+end $$;
+reset role;
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000002', true);
+select set_config('request.jwt.claims', '{"sub":"10000000-0000-4000-8000-000000000002","role":"authenticated"}', true);
+do $$ declare v_match_id uuid; begin
+  select id into v_match_id from public.live_matches where game_mode = 'points'
+    and created_by = '10000000-0000-4000-8000-000000000001';
+  begin
+    perform public.append_live_match_event(v_match_id, 5, '40000000-0000-4000-8000-000000000003', 'pot', '{"ball":"black"}');
+    raise exception 'Viewer role must not append scoring events';
+  exception when insufficient_privilege then
+    null;
+  end;
+  if (select count(*) from public.live_match_events where live_match_events.match_id = v_match_id) < 3 then
+    raise exception 'Approved participant should read the shared event history';
+  end if;
+  perform public.request_account_deletion('DELETE');
+  if (select count(*) from public.my_account_deletion_requests()) <> 1 then
+    raise exception 'Requester must be able to read their deletion request status';
+  end if;
+end $$;
+reset role;
+
+update public.live_matches set manager_heartbeat_at = now() - interval '31 seconds'
+where game_mode = 'points'
+  and created_by = '10000000-0000-4000-8000-000000000001';
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000003', true);
+select set_config('request.jwt.claims', '{"sub":"10000000-0000-4000-8000-000000000003","role":"authenticated"}', true);
+do $$ declare v_match_id uuid; result jsonb; begin
+  select id into v_match_id from public.live_matches where game_mode = 'points'
+    and created_by = '10000000-0000-4000-8000-000000000001';
+  result := public.heartbeat_live_match(v_match_id);
+  if result->>'manager_id' <> '10000000-0000-4000-8000-000000000003'
+     or result->>'handed_over' <> 'true' then
+    raise exception 'A scorer heartbeat should automatically take over an expired manager lease';
+  end if;
+  perform public.handover_live_match(v_match_id, '10000000-0000-4000-8000-000000000001');
+end $$;
+reset role;
+
+-- Standard Snooker allows the owner plus one opponent; a third live roster
+-- insertion must be rejected by the database trigger.
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000001', true);
+select set_config('request.jwt.claims', '{"sub":"10000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+select public.create_live_match('snooker_standard', '{}', '{}', repeat('c',64), repeat('d',64), now() + interval '1 hour');
+do $$ declare v_match_id uuid; begin
+  select id into v_match_id from public.live_matches where game_mode = 'snooker_standard'
+    and created_by = '10000000-0000-4000-8000-000000000001';
+  if public.live_match_roster_is_valid('snooker_standard', 1) then
+    raise exception 'Standard roster validation incorrectly accepts one player';
+  end if;
+  if has_function_privilege('authenticated', 'public.start_live_match(uuid)', 'EXECUTE') then
+    raise exception 'Authenticated clients must not call the legacy start RPC';
+  end if;
+end $$;
+reset role;
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000002', true);
+select set_config('request.jwt.claims', '{"sub":"10000000-0000-4000-8000-000000000002","role":"authenticated"}', true);
+do $$ declare result jsonb; begin
+  result := public.join_live_match(repeat('c',64), null);
+  if result->>'approval_status' <> 'pending' then raise exception 'Opponent should be able to request the second Standard slot'; end if;
+  perform set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000003', true);
+  perform set_config('request.jwt.claims', '{"sub":"10000000-0000-4000-8000-000000000003","role":"authenticated"}', true);
+  result := public.join_live_match(repeat('c',64), null);
+  if result->>'approval_status' <> 'pending' then
+    raise exception 'Full lobby should queue a request until its role is selected';
+  end if;
+end $$;
+reset role;
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000001', true);
+select set_config('request.jwt.claims', '{"sub":"10000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+do $$ declare v_match_id uuid; begin
+  select id into v_match_id from public.live_matches where game_mode = 'snooker_standard'
+    and created_by = '10000000-0000-4000-8000-000000000001';
+  perform public.approve_live_match_join(v_match_id, '10000000-0000-4000-8000-000000000002', true);
+  perform set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000003', true);
+  perform set_config('request.jwt.claims', '{"sub":"10000000-0000-4000-8000-000000000003","role":"authenticated"}', true);
+  perform public.join_live_match(repeat('c',64), null);
+  perform set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000001', true);
+  perform set_config('request.jwt.claims', '{"sub":"10000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+  perform public.approve_live_match_join_with_role(
+    v_match_id, '10000000-0000-4000-8000-000000000003', true, 'viewer'
+  );
+  begin
+    perform public.set_live_match_role(
+      v_match_id, '10000000-0000-4000-8000-000000000003', 'participant'
+    );
+    raise exception 'Promoting a view-only account bypassed the player capacity check';
+  exception when check_violation then null;
+  end;
+  if (select role from public.live_match_participants
+      where match_id = v_match_id and user_id = '10000000-0000-4000-8000-000000000003') <> 'viewer'
+     or (select count(*) from public.live_match_participants
+         where match_id = v_match_id and role <> 'viewer' and approval_status = 'approved') <> 2 then
+    raise exception 'View-only participants must not consume player capacity';
+  end if;
+  if not public.live_match_roster_is_valid('snooker_standard', 2) then
+    raise exception 'A properly approved Standard roster should be valid';
+  end if;
+end $$;
+reset role;
+
+set local role service_role;
+select set_config('request.jwt.claim.role', 'service_role', true);
+do $$ declare v_match_id uuid; begin
+  select id into v_match_id from public.live_matches where game_mode = 'snooker_standard'
+    and created_by = '10000000-0000-4000-8000-000000000001';
+  perform public.start_live_match_trusted(
+    v_match_id,
+    '10000000-0000-4000-8000-000000000001',
+    '{"version":1,"mode":"snooker_standard","test_opening":true}'::jsonb,
+    '50000000-0000-4000-8000-000000000002',
+    repeat('b', 64)
+  );
+  if (select status from public.live_matches where id = v_match_id) <> 'live' then
+    raise exception 'A properly approved Standard roster should start through the trusted boundary';
+  end if;
+end $$;
+reset role;
+
+rollback;

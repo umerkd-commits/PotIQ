@@ -49,6 +49,11 @@ app.*.map.json
 
 # Local Supabase configuration. Copy env.example.json to env.json.
 env.json
+local_env.json
+local_env_android.json
+local_android_env.json
+beta_env.json
+local_test_accounts.json
 dart_defines.json
 .env
 .env.*

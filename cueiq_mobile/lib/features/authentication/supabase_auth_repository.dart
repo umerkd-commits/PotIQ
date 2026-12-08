@@ -10,7 +10,11 @@ import 'auth_repository.dart';
 class SupabaseAuthRepository implements AuthRepository {
   SupabaseAuthRepository(this._client) {
     _client.auth.onAuthStateChange.listen(
-      (_) {},
+      (state) {
+        if (state.event == AuthChangeEvent.passwordRecovery) {
+          _setPasswordRecovery(true);
+        }
+      },
       onError: (Object error) {
         if (error is AuthException) {
           _publishNotice(confirmationLinkMessage(error));
@@ -19,10 +23,7 @@ class SupabaseAuthRepository implements AuthRepository {
     );
     if (!kIsWeb) {
       final links = AppLinks();
-      links.stringLinkStream.listen(
-        _completeCallback,
-        onError: (_) {},
-      );
+      links.stringLinkStream.listen(_completeCallback, onError: (_) {});
       links.getInitialLinkString().then((link) {
         if (link != null) {
           _completeCallback(link);
@@ -33,10 +34,13 @@ class SupabaseAuthRepository implements AuthRepository {
 
   final SupabaseClient _client;
   final _notices = StreamController<String>.broadcast();
+  final _passwordRecovery = StreamController<bool>.broadcast();
   String? _pendingNotice;
+  bool _isPasswordRecovery = false;
 
   @override
-  PlayerAccount? get currentAccount => _accountFromUser(_client.auth.currentUser);
+  PlayerAccount? get currentAccount =>
+      _accountFromUser(_client.auth.currentUser);
 
   @override
   Stream<PlayerAccount?> get accountChanges {
@@ -55,10 +59,13 @@ class SupabaseAuthRepository implements AuthRepository {
   }
 
   @override
-  Future<AuthResult> signIn({
-    required String email,
-    required String password,
-  }) {
+  bool get isPasswordRecovery => _isPasswordRecovery;
+
+  @override
+  Stream<bool> get passwordRecoveryChanges => _passwordRecovery.stream;
+
+  @override
+  Future<AuthResult> signIn({required String email, required String password}) {
     return _guard(() async {
       await _client.auth.signInWithPassword(
         email: email.trim(),
@@ -80,10 +87,7 @@ class SupabaseAuthRepository implements AuthRepository {
         email: email.trim(),
         password: password,
         emailRedirectTo: authCallbackUrl,
-        data: {
-          'display_name': displayName.trim(),
-          'username': username.trim(),
-        },
+        data: {'display_name': displayName.trim(), 'username': username.trim()},
       );
       if (response.session == null) {
         return const AuthResult.confirmationRequired();
@@ -94,6 +98,72 @@ class SupabaseAuthRepository implements AuthRepository {
 
   @override
   Future<void> signOut() => _client.auth.signOut();
+
+  @override
+  Future<AuthResult> requestPasswordRecovery({required String email}) {
+    return _guard(() async {
+      await _client.auth.resetPasswordForEmail(
+        email.trim(),
+        redirectTo: authCallbackUrl,
+      );
+      return const AuthResult.success();
+    });
+  }
+
+  @override
+  Future<AuthResult> updatePassword({required String password}) {
+    return _guard(() async {
+      await _client.auth.updateUser(UserAttributes(password: password));
+      _setPasswordRecovery(false);
+      return const AuthResult.success();
+    });
+  }
+
+  @override
+  Future<AuthResult> updateProfile({
+    required String displayName,
+    required String username,
+  }) async {
+    try {
+      await _client.rpc(
+        'update_my_profile',
+        params: {
+          'p_display_name': displayName.trim(),
+          'p_username': username.trim(),
+        },
+      );
+      await _client.auth.refreshSession();
+      return const AuthResult.success();
+    } on PostgrestException catch (error) {
+      return AuthResult.failure(error.message);
+    } on AuthException catch (error) {
+      return AuthResult.failure(error.message);
+    } catch (_) {
+      return const AuthResult.failure(
+        'PotIQ could not update your profile. Check the connection and try again.',
+      );
+    }
+  }
+
+  @override
+  Future<AuthResult> updateAvatar({required String avatarId}) async {
+    try {
+      await _client.rpc(
+        'update_my_avatar',
+        params: {'p_avatar_id': avatarId.trim()},
+      );
+      await _client.auth.refreshSession();
+      return const AuthResult.success();
+    } on PostgrestException catch (error) {
+      return AuthResult.failure(error.message);
+    } on AuthException catch (error) {
+      return AuthResult.failure(error.message);
+    } catch (_) {
+      return const AuthResult.failure(
+        'PotIQ could not save your avatar. Check the connection and try again.',
+      );
+    }
+  }
 
   Future<AuthResult> _guard(Future<AuthResult> Function() action) async {
     try {
@@ -120,6 +190,9 @@ class SupabaseAuthRepository implements AuthRepository {
       email: email,
       displayName: displayName.isEmpty ? email : displayName,
       username: username,
+      avatarId: _text(metadata['avatar_id']).isEmpty
+          ? 'cue_01'
+          : _text(metadata['avatar_id']),
     );
   }
 
@@ -145,6 +218,11 @@ class SupabaseAuthRepository implements AuthRepository {
     if (!_notices.isClosed) {
       _notices.add(message);
     }
+  }
+
+  void _setPasswordRecovery(bool value) {
+    _isPasswordRecovery = value;
+    if (!_passwordRecovery.isClosed) _passwordRecovery.add(value);
   }
 
   String _text(Object? value) {

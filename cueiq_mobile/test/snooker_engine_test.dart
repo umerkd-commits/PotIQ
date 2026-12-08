@@ -15,6 +15,128 @@ void main() {
     expect(SnookerBall.black.points, 7);
   });
 
+  test('successful escape without a pot ends the visit', () {
+    final state = ok(MatchState.start(1), const MarkSnookerLaid());
+    expect(state.frame.striker, 1);
+    expect(state.frame.snookerInPlay, isTrue);
+
+    final armed = ok(state, const SetFlukeMarker(true));
+    final escaped = ok(armed, const RecordEscapeAttempt(successful: true));
+    expect(escaped.frame.striker, 0);
+    expect(escaped.frame.snookerInPlay, isFalse);
+    expect(escaped.frame.flukeArmed, isFalse);
+    expect(escaped.frame.scores, [0, 0]);
+    expect(SnookerEngine.ballOnLabel(escaped.frame), 'Red');
+    expect(escaped.frame.currentBreak, 0);
+  });
+
+  test('legal pot while escaping keeps the visit and clears snooker state', () {
+    final snookered = ok(MatchState.start(1), const MarkSnookerLaid());
+    final potted = ok(snookered, const PotBall(SnookerBall.red));
+    expect(potted.frame.striker, 1);
+    expect(potted.frame.snookerInPlay, isFalse);
+    expect(potted.frame.scores, [0, 1]);
+    expect(SnookerEngine.ballOnLabel(potted.frame), 'Any colour');
+  });
+
+  test('failed escape marker cannot bypass the foul decision', () {
+    final snookered = ok(MatchState.start(1), const MarkSnookerLaid());
+    expect(
+      SnookerEngine.apply(
+        snookered,
+        const RecordEscapeAttempt(successful: false),
+      ),
+      isA<ApplyRejected>(),
+    );
+  });
+
+  test('failed escape is one ordinary foul event and one foul penalty', () {
+    final state = ok(MatchState.start(1), const MarkSnookerLaid());
+    final failedEscape = ok(
+      state,
+      const DeclareFoul(kind: FoulKind.failedToHitBallOn, escapeAttempt: true),
+    );
+
+    expect(failedEscape.frame.scores, [4, 0]);
+    expect(failedEscape.frame.striker, 0);
+    expect(failedEscape.frame.snookerInPlay, isTrue);
+    expect(
+      SnookerEngine.apply(
+        MatchState.start(1),
+        const DeclareFoul(
+          kind: FoulKind.failedToHitBallOn,
+          escapeAttempt: true,
+        ),
+      ),
+      isA<ApplyRejected>(),
+    );
+  });
+
+  test('quick visit adds the break total and accepts actual table state', () {
+    var state = MatchState.start(1);
+    state = ok(state, const PotBall(SnookerBall.red));
+    state = ok(
+      state,
+      const RecordQuickVisit(
+        points: 24,
+        tableState: QuickVisitTableState.redsRemain,
+        redsRemaining: 12,
+      ),
+    );
+    expect(state.frame.scores, [25, 0]);
+    expect(state.frame.currentBreak, 0);
+    expect(state.breaks.single.points, 25);
+    expect(state.frame.reds, 12);
+    expect(state.frame.striker, 1);
+  });
+
+  test(
+    'quick visit can record final red and the actual next ball-on state',
+    () {
+      var state = MatchState.start(1);
+      state = ok(state, const PotBall(SnookerBall.red));
+      state = ok(
+        state,
+        const RecordQuickVisit(
+          points: 50,
+          tableState: QuickVisitTableState.anyColour,
+          redsRemaining: 0,
+        ),
+      );
+      expect(state.frame.reds, 0);
+      expect(state.frame.awaitingColour, isTrue);
+      expect(SnookerEngine.ballOnLabel(state.frame), 'Any colour');
+    },
+  );
+
+  test('quick visit rejects fabricated or referee-dependent table states', () {
+    var state = MatchState.start(1);
+    state = ok(state, const PotBall(SnookerBall.red));
+    expect(
+      SnookerEngine.apply(
+        state,
+        const RecordQuickVisit(
+          points: 20,
+          tableState: QuickVisitTableState.redsRemain,
+          redsRemaining: 15,
+        ),
+      ),
+      isA<ApplyRejected>(),
+    );
+    final withCueBallInHand = MatchState.start(1);
+    expect(
+      SnookerEngine.apply(
+        withCueBallInHand,
+        const RecordQuickVisit(
+          points: 20,
+          tableState: QuickVisitTableState.redsRemain,
+          redsRemaining: 14,
+        ),
+      ),
+      isA<ApplyRejected>(),
+    );
+  });
+
   test(
     'foul penalties use the higher of 4, the ball on, and a ball involved',
     () {
@@ -70,6 +192,32 @@ void main() {
       state.breaks.map((entry) => entry.points).reduce((a, b) => a > b ? a : b),
     );
   });
+
+  test(
+    'each final-clearance pot advances immediately and awards exactly once',
+    () {
+      var state = _toColours();
+      for (var index = 0; index < colourSequence.length; index++) {
+        final ball = colourSequence[index];
+        expect(state.frame.nextColourIndex, index);
+        expect(SnookerEngine.ballOnLabel(state.frame), ball.label);
+        final before = state.frame.scores[0];
+
+        state = ok(state, PotBall(ball));
+
+        expect(state.frame.scores[0] - before, ball.points);
+        if (index < colourSequence.length - 1) {
+          expect(state.frame.nextColourIndex, index + 1);
+          expect(
+            SnookerEngine.ballOnLabel(state.frame),
+            colourSequence[index + 1].label,
+          );
+        } else {
+          expect(state.matchOver, isTrue);
+        }
+      }
+    },
+  );
 
   test('a safety ends the visit and keeps the break', () {
     var state = ok(MatchState.start(1), const PotBall(SnookerBall.red));
@@ -190,6 +338,48 @@ void main() {
       expect(state.frame.freeBall, isFalse);
       expect(state.frame.pending, RefereeDecision.freeBall);
       expect(state.frame.currentBreak, 0);
+    },
+  );
+
+  test(
+    'confirmed foul value and free-ball choice are applied per incident',
+    () {
+      final noFreeBall = ok(
+        MatchState.start(1),
+        const DeclareFoul(
+          kind: FoulKind.failedToHitBallOn,
+          automaticPenalty: 4,
+          confirmedPenalty: 6,
+          freeBallTaken: false,
+        ),
+      );
+      expect(noFreeBall.frame.scores, [0, 6]);
+      expect(noFreeBall.frame.pending, RefereeDecision.none);
+
+      final freeBall = ok(
+        MatchState.start(1),
+        const DeclareFoul(
+          kind: FoulKind.failedToHitBallOn,
+          automaticPenalty: 4,
+          confirmedPenalty: 6,
+          freeBallTaken: true,
+        ),
+      );
+      expect(freeBall.frame.scores, [0, 6]);
+      expect(freeBall.frame.freeBall, isTrue);
+      expect(freeBall.frame.pending, RefereeDecision.nominateFreeBall);
+
+      expect(
+        SnookerEngine.apply(
+          MatchState.start(1),
+          const DeclareFoul(
+            kind: FoulKind.failedToHitBallOn,
+            confirmedPenalty: 3,
+            freeBallTaken: false,
+          ),
+        ),
+        isA<ApplyRejected>(),
+      );
     },
   );
 

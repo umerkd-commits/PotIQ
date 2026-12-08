@@ -45,6 +45,86 @@ class MarkBreakOff extends SnookerAction {
   final String openingEventId;
 }
 
+/// Records that the current player has laid a snooker. This is an audit event
+/// and does not score points or move the turn.
+class MarkSnookerLaid extends SnookerAction {
+  const MarkSnookerLaid();
+}
+
+/// Records one escape attempt against the currently tracked snooker.
+/// A failed attempt leaves that snooker active; a successful escape closes it.
+class RecordEscapeAttempt extends SnookerAction {
+  const RecordEscapeAttempt({required this.successful});
+
+  final bool successful;
+}
+
+enum QuickVisitTableState {
+  redsRemain,
+  redsAwaitColour,
+  anyColour,
+  colourClearance,
+}
+
+/// Records a completed visit total in Doubles V1, or one acknowledged pot in
+/// Doubles V2. V2 includes [pottedBall] so the engine can validate ball-on and
+/// attribute every event to the player whose turn it is. No pot sequence is
+/// fabricated for an aggregate V1 visit.
+class RecordQuickVisit extends SnookerAction {
+  const RecordQuickVisit({
+    required this.points,
+    required this.tableState,
+    this.redsRemaining,
+    this.nextColourIndex,
+    this.pottedBall,
+  });
+
+  final int points;
+  final QuickVisitTableState tableState;
+  final int? redsRemaining;
+
+  /// Index in the standard yellow-to-black clearance sequence.
+  final int? nextColourIndex;
+
+  /// Used by Doubles Alternate Shot to audit one acknowledged pot per event.
+  /// Aggregate visit records leave this unset.
+  final SnookerBall? pottedBall;
+}
+
+/// Selects the simple numerical scoreboard for a Standard Snooker match.
+/// This is persisted in the same event stream as scoring so restoration and
+/// shared event replay retain the chosen scoring interface.
+class SetQuickScoring extends SnookerAction {
+  const SetQuickScoring(this.enabled);
+
+  final bool enabled;
+}
+
+/// Adds a scorer-entered total directly to one side without changing turns,
+/// table state, breaks, or ball-by-ball statistics.
+class QuickAddPoints extends SnookerAction {
+  const QuickAddPoints({required this.side, required this.points});
+
+  final int side;
+  final int points;
+}
+
+/// Records a simple foul total against [offenderSide], awarding it to their
+/// opponent without requiring ball-specific information.
+class QuickFoul extends SnookerAction {
+  const QuickFoul({required this.offenderSide, required this.points});
+
+  final int offenderSide;
+  final int points;
+}
+
+/// Manually ends a Quick Scoring frame with the scorer-selected winner.
+class EndQuickFrame extends SnookerAction {
+  const EndQuickFrame(this.winnerSide);
+
+  final int winnerSide;
+}
+
 class SafetyShot extends SnookerAction {
   const SafetyShot();
 }
@@ -81,6 +161,10 @@ class DeclareFoul extends SnookerAction {
     this.objectBallsOff = const [],
     this.ballsPotted = const [],
     this.andMiss = false,
+    this.automaticPenalty,
+    this.confirmedPenalty,
+    this.freeBallTaken,
+    this.escapeAttempt = false,
   });
 
   final FoulKind kind;
@@ -89,6 +173,20 @@ class DeclareFoul extends SnookerAction {
   final List<SnookerBall> objectBallsOff;
   final List<SnookerBall> ballsPotted;
   final bool andMiss;
+
+  /// Audit value calculated from the incident before any manual override.
+  final int? automaticPenalty;
+
+  /// Final incident value confirmed by the scorer, when it differs from the
+  /// automatic calculation.
+  final int? confirmedPenalty;
+
+  /// The incoming player's free-ball decision, recorded with the foul.
+  final bool? freeBallTaken;
+
+  /// The foul resulted from an unsuccessful attempt to escape an active
+  /// snooker. The foul penalty is still recorded once by this action.
+  final bool escapeAttempt;
 }
 
 enum MissChoice {

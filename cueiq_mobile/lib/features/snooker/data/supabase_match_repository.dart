@@ -24,7 +24,9 @@ class SupabaseMatchRepository implements SyncingMatchRepository {
     try {
       await _client.from('profiles').upsert({
         'id': account.id,
-        'display_name': account.displayName.trim().isEmpty ? account.username : account.displayName.trim(),
+        'display_name': account.displayName.trim().isEmpty
+            ? account.username
+            : account.displayName.trim(),
         'username': account.username.trim(),
         'updated_at': DateTime.now().toUtc().toIso8601String(),
       });
@@ -42,7 +44,7 @@ class SupabaseMatchRepository implements SyncingMatchRepository {
     try {
       final rows = await _client
           .from('profiles')
-          .select('id, display_name, username, avatar_url')
+          .select('id, display_name, username, avatar_url, avatar_id')
           .or('display_name.ilike.%$safe%,username.ilike.%$safe%')
           .limit(20);
       return [
@@ -52,6 +54,7 @@ class SupabaseMatchRepository implements SyncingMatchRepository {
             displayName: row['display_name'] as String? ?? '',
             username: row['username'] as String? ?? '',
             avatarUrl: row['avatar_url'] as String?,
+            avatarId: row['avatar_id'] as String? ?? 'cue_01',
           ),
       ];
     } catch (error) {
@@ -118,6 +121,7 @@ class SupabaseMatchRepository implements SyncingMatchRepository {
             'guest_player_id': player.isGuest ? player.guestId : null,
             'display_name': player.displayName,
             'avatar_url': player.avatarUrl,
+            'avatar_id': player.avatarId,
             'is_guest': player.isGuest,
           },
       ]);
@@ -142,8 +146,16 @@ class SupabaseMatchRepository implements SyncingMatchRepository {
   }
 
   @override
-  Future<CommitResult> commit(SnookerMatch match, SnookerAction action, {int? shotDurationMs}) async {
-    final result = MatchBook.commit(match, action, shotDurationMs: shotDurationMs);
+  Future<CommitResult> commit(
+    SnookerMatch match,
+    SnookerAction action, {
+    int? shotDurationMs,
+  }) async {
+    final result = MatchBook.commit(
+      match,
+      action,
+      shotDurationMs: shotDurationMs,
+    );
     final saved = result.match;
     if (saved == null) {
       return result;
@@ -185,7 +197,10 @@ class SupabaseMatchRepository implements SyncingMatchRepository {
       if (ids.isEmpty) {
         return const [];
       }
-      final participants = await _client.from('match_participants').select().inFilter('match_id', ids);
+      final participants = await _client
+          .from('match_participants')
+          .select()
+          .inFilter('match_id', ids);
       final events = await _client
           .from('scoring_events')
           .select()
@@ -195,7 +210,13 @@ class SupabaseMatchRepository implements SyncingMatchRepository {
         for (final row in rows) _matchFrom(row, participants, events),
       ];
       built.sort((a, b) => b.startedAt.compareTo(a.startedAt));
-      return built.where((match) => match.createdBy == userId || match.players.any((player) => player.userId == userId)).toList();
+      return built
+          .where(
+            (match) =>
+                match.createdBy == userId ||
+                match.players.any((player) => player.userId == userId),
+          )
+          .toList();
     } catch (error) {
       throw MatchStorageException(_message(error));
     }
@@ -204,12 +225,23 @@ class SupabaseMatchRepository implements SyncingMatchRepository {
   @override
   Future<SnookerMatch?> getMatch(String id) async {
     try {
-      final rows = await _client.from('matches').select().eq('id', id).eq('game_mode', 'snooker_standard');
+      final rows = await _client
+          .from('matches')
+          .select()
+          .eq('id', id)
+          .eq('game_mode', 'snooker_standard');
       if (rows.isEmpty) {
         return null;
       }
-      final participants = await _client.from('match_participants').select().eq('match_id', id);
-      final events = await _client.from('scoring_events').select().eq('match_id', id).order('event_index');
+      final participants = await _client
+          .from('match_participants')
+          .select()
+          .eq('match_id', id);
+      final events = await _client
+          .from('scoring_events')
+          .select()
+          .eq('match_id', id)
+          .order('event_index');
       return _matchFrom(rows.first, participants, events);
     } catch (error) {
       throw MatchStorageException(_message(error));
@@ -230,7 +262,11 @@ class SupabaseMatchRepository implements SyncingMatchRepository {
       if (!isExistingEventConflict(error.code)) {
         rethrow;
       }
-      final rows = await _client.from('scoring_events').select('id').eq('id', event.id).limit(1);
+      final rows = await _client
+          .from('scoring_events')
+          .select('id')
+          .eq('id', event.id)
+          .limit(1);
       if (rows.isEmpty) {
         throw const MatchStorageException(
           'Saved on this phone. The server already has a different shot in that position, so this shot was not changed.',
@@ -245,14 +281,17 @@ class SupabaseMatchRepository implements SyncingMatchRepository {
       final result = completed.last;
       final frameId = before.frameIdFor(result.frameNumber);
       final ended = after.events.last.createdAt.toIso8601String();
-      await _client.from('frames').update({
-        'status': 'completed',
-        'winner_slot': result.winnerSlot,
-        'score_slot_0': result.scores[0],
-        'score_slot_1': result.scores[1],
-        'end_reason': result.endReason,
-        'ended_at': ended,
-      }).eq('id', frameId);
+      await _client
+          .from('frames')
+          .update({
+            'status': 'completed',
+            'winner_slot': result.winnerSlot,
+            'score_slot_0': result.scores[0],
+            'score_slot_1': result.scores[1],
+            'end_reason': result.endReason,
+            'ended_at': ended,
+          })
+          .eq('id', frameId);
       await _client.from('frame_results').upsert({
         'frame_id': frameId,
         'match_id': after.id,
@@ -265,7 +304,8 @@ class SupabaseMatchRepository implements SyncingMatchRepository {
         'completed_at': ended,
       });
     }
-    if (!after.state.matchOver && after.state.frameNumber != before.state.frameNumber) {
+    if (!after.state.matchOver &&
+        after.state.frameNumber != before.state.frameNumber) {
       await _client.from('frames').insert({
         'id': after.frameIds[after.state.frameNumber],
         'match_id': after.id,
@@ -276,26 +316,44 @@ class SupabaseMatchRepository implements SyncingMatchRepository {
       });
     }
     if (completed.length < before.state.completedFrames.length) {
-      await _client.from('frame_results').delete().eq('match_id', after.id).gt('frame_number', completed.length);
-      await _client.from('frames').delete().eq('match_id', after.id).gt('frame_number', after.state.frameNumber);
+      await _client
+          .from('frame_results')
+          .delete()
+          .eq('match_id', after.id)
+          .gt('frame_number', completed.length);
+      await _client
+          .from('frames')
+          .delete()
+          .eq('match_id', after.id)
+          .gt('frame_number', after.state.frameNumber);
       final liveId = after.frameIdFor(after.state.frameNumber);
-      await _client.from('frames').update({
-        'status': 'live',
-        'winner_slot': null,
-        'score_slot_0': null,
-        'score_slot_1': null,
-        'end_reason': null,
-        'ended_at': null,
-      }).eq('id', liveId);
+      await _client
+          .from('frames')
+          .update({
+            'status': 'live',
+            'winner_slot': null,
+            'score_slot_0': null,
+            'score_slot_1': null,
+            'end_reason': null,
+            'ended_at': null,
+          })
+          .eq('id', liveId);
     }
-    await _client.from('matches').update({
-      'status': after.state.matchOver ? 'completed' : 'live',
-      'winner_slot': after.state.matchWinner,
-      'ended_at': after.endedAt?.toIso8601String(),
-    }).eq('id', after.id);
+    await _client
+        .from('matches')
+        .update({
+          'status': after.state.matchOver ? 'completed' : 'live',
+          'winner_slot': after.state.matchWinner,
+          'ended_at': after.endedAt?.toIso8601String(),
+        })
+        .eq('id', after.id);
   }
 
-  SnookerMatch _matchFrom(Map<String, dynamic> row, List<dynamic> participantRows, List<dynamic> eventRows) {
+  SnookerMatch _matchFrom(
+    Map<String, dynamic> row,
+    List<dynamic> participantRows,
+    List<dynamic> eventRows,
+  ) {
     final id = row['id'] as String;
     final players = [
       for (final raw in participantRows)
@@ -307,6 +365,7 @@ class SupabaseMatchRepository implements SyncingMatchRepository {
             userId: raw['user_id'] as String?,
             guestId: raw['guest_player_id'] as String?,
             avatarUrl: raw['avatar_url'] as String?,
+            avatarId: raw['avatar_id'] as String? ?? 'cue_01',
           ),
     ]..sort((a, b) => a.slot.compareTo(b.slot));
     final events = [
@@ -319,14 +378,19 @@ class SupabaseMatchRepository implements SyncingMatchRepository {
       frameIds.putIfAbsent(event.frameNumber, () => event.frameId);
     }
     final state = MatchBook.replay(bestOf, events);
-    frameIds.putIfAbsent(state.frameNumber, () => events.isEmpty ? newEntityId() : events.last.frameId);
+    frameIds.putIfAbsent(
+      state.frameNumber,
+      () => events.isEmpty ? newEntityId() : events.last.frameId,
+    );
     return SnookerMatch(
       id: id,
       createdBy: row['created_by'] as String,
       bestOf: bestOf,
       players: players,
       startedAt: DateTime.parse(row['started_at'] as String).toUtc(),
-      endedAt: row['ended_at'] == null ? null : DateTime.parse(row['ended_at'] as String).toUtc(),
+      endedAt: row['ended_at'] == null
+          ? null
+          : DateTime.parse(row['ended_at'] as String).toUtc(),
       state: state,
       events: events,
       frameIds: frameIds,
@@ -348,9 +412,15 @@ class SupabaseMatchRepository implements SyncingMatchRepository {
       playerSlot: row['player_slot'] == null ? null : _int(row['player_slot']),
       userId: row['user_id'] as String?,
       guestPlayerId: row['guest_player_id'] as String?,
-      pointsAwarded: row['points_awarded'] == null ? 0 : _int(row['points_awarded']),
-      awardedToSlot: row['awarded_to_slot'] == null ? null : _int(row['awarded_to_slot']),
-      shotDurationMs: row['shot_duration_ms'] == null ? null : _int(row['shot_duration_ms']),
+      pointsAwarded: row['points_awarded'] == null
+          ? 0
+          : _int(row['points_awarded']),
+      awardedToSlot: row['awarded_to_slot'] == null
+          ? null
+          : _int(row['awarded_to_slot']),
+      shotDurationMs: row['shot_duration_ms'] == null
+          ? null
+          : _int(row['shot_duration_ms']),
       undoesEventId: undoId,
     );
   }
@@ -369,7 +439,9 @@ class SupabaseMatchRepository implements SyncingMatchRepository {
 
   String _message(Object error) {
     final text = error.toString();
-    if (text.contains('42P01') || text.contains('does not exist') || text.contains('PGRST205')) {
+    if (text.contains('42P01') ||
+        text.contains('does not exist') ||
+        text.contains('PGRST205')) {
       return 'Apply the Supabase migration supabase/migrations/20261202180000_standard_snooker.sql in the SQL editor, then try again.';
     }
     return 'The match could not be saved. Check your connection and try again.';

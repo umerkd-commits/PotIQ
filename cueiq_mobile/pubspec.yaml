@@ -38,11 +38,16 @@ dependencies:
   supabase_flutter: ^2.18.3
   app_links: ^7.2.2
   path_provider: ^2.1.5
+  audioplayers: ^6.8.1
+  shared_preferences: ^2.5.6
+  qr_flutter: ^4.1.0
+  mobile_scanner: ^7.5.0
+  purchases_flutter: ^12.1.0
+  url_launcher: ^6.3.3
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  shared_preferences: ^2.5.6
 
   # The "flutter_lints" package below contains a set of recommended lints to
   # encourage good coding practices. The lint set provided by the package is
@@ -64,6 +69,7 @@ flutter:
 
   assets:
     - assets/brand/potiq_eye_logo.jpg
+    - assets/audio/
 
   # To add assets to your application, add an assets section, like this:
   # assets:

@@ -1,0 +1,6 @@
+{
+  "SUPABASE_URL": "https://<beta-project-ref>.supabase.co",
+  "SUPABASE_ANON_KEY": "<beta-project-anon-or-publishable-key>",
+  "POTIQ_REVENUECAT_IOS_PUBLIC_KEY": "<revenuecat-ios-public-sdk-key>",
+  "POTIQ_REVENUECAT_ANDROID_PUBLIC_KEY": "<revenuecat-android-public-sdk-key>"
+}

@@ -2,13 +2,19 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/potiq_colors.dart';
 import '../../authentication/auth_repository.dart';
+import '../../rulebook/domain/rulebook_content.dart';
+import '../../rulebook/presentation/rulebook_screen.dart';
 import '../data/match_records.dart';
 import '../data/match_repository.dart';
 import '../data/supabase_match_repository.dart';
 import 'player_avatar.dart';
 
 class NewMatchScreen extends StatefulWidget {
-  const NewMatchScreen({super.key, required this.account, required this.repository});
+  const NewMatchScreen({
+    super.key,
+    required this.account,
+    required this.repository,
+  });
 
   final PlayerAccount account;
   final MatchRepository repository;
@@ -20,12 +26,21 @@ class NewMatchScreen extends StatefulWidget {
 }
 
 class _NewMatchScreenState extends State<NewMatchScreen> {
+  static const _presetBestOf = [1, 3, 5, 7, 9, 11, 13, 17];
+  final _customBestOfController = TextEditingController();
   var _playing = true;
   var _bestOf = 1;
+  var _customLength = false;
   var _busy = false;
   String? _error;
   _SlotPick _first = const _SlotPick.empty();
   _SlotPick _second = const _SlotPick.empty();
+
+  @override
+  void dispose() {
+    _customBestOfController.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -36,11 +51,17 @@ class _NewMatchScreenState extends State<NewMatchScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('New snooker match')),
+      appBar: AppBar(
+        title: const Text('New snooker match'),
+        actions: const [RulebookAppBarAction(mode: RulebookMode.standard)],
+      ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
         children: [
-          Text('Standard snooker singles', style: Theme.of(context).textTheme.titleMedium),
+          Text(
+            'Standard snooker singles',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
           const SizedBox(height: 8),
           Text(
             'You can play, or score for two other players. Guests do not need an account.',
@@ -50,13 +71,17 @@ class _NewMatchScreenState extends State<NewMatchScreen> {
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('I am playing'),
-            subtitle: Text(_playing ? 'You are player 1.' : 'You are the scorer only.'),
+            subtitle: Text(
+              _playing ? 'You are player 1.' : 'You are the scorer only.',
+            ),
             value: _playing,
             onChanged: _busy
                 ? null
                 : (value) => setState(() {
                     _playing = value;
-                    _first = value ? _SlotPick.me(widget.account) : const _SlotPick.empty();
+                    _first = value
+                        ? _SlotPick.me(widget.account)
+                        : const _SlotPick.empty();
                   }),
           ),
           const SizedBox(height: 8),
@@ -80,16 +105,57 @@ class _NewMatchScreenState extends State<NewMatchScreen> {
           const SizedBox(height: 20),
           Text('Match length', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
-          SegmentedButton<int>(
-            segments: const [
-              ButtonSegment(value: 1, label: Text('Best of 1')),
-              ButtonSegment(value: 3, label: Text('3')),
-              ButtonSegment(value: 5, label: Text('5')),
-              ButtonSegment(value: 7, label: Text('7')),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              for (final value in _presetBestOf)
+                ChoiceChip(
+                  label: Text('$value'),
+                  selected: !_customLength && _bestOf == value,
+                  onSelected: _busy
+                      ? null
+                      : (selected) {
+                          if (selected) {
+                            setState(() {
+                              _bestOf = value;
+                              _customLength = false;
+                              _error = null;
+                            });
+                          }
+                        },
+                ),
+              ChoiceChip(
+                label: const Text('Custom'),
+                selected: _customLength,
+                onSelected: _busy
+                    ? null
+                    : (selected) => setState(() {
+                        _customLength = selected;
+                        _error = null;
+                      }),
+              ),
             ],
-            selected: {_bestOf},
-            onSelectionChanged: _busy ? null : (value) => setState(() => _bestOf = value.first),
           ),
+          if (_customLength) ...[
+            const SizedBox(height: 8),
+            TextField(
+              key: const ValueKey('standard-custom-best-of'),
+              controller: _customBestOfController,
+              enabled: !_busy,
+              keyboardType: TextInputType.number,
+              decoration: InputDecoration(
+                labelText: 'Custom positive odd frame count',
+                helperText: '1–${MatchBook.maximumBestOf} frames',
+                errorText: _error == 'Enter a positive odd frame count.'
+                    ? 'Enter a positive odd number.'
+                    : null,
+              ),
+              onChanged: (_) {
+                if (_error != null) setState(() => _error = null);
+              },
+            ),
+          ],
           if (_error != null) ...[
             const SizedBox(height: 16),
             Text(_error!, style: const TextStyle(color: PotiqColors.danger)),
@@ -106,6 +172,14 @@ class _NewMatchScreenState extends State<NewMatchScreen> {
   }
 
   Future<void> _start() async {
+    if (_customLength) {
+      final custom = int.tryParse(_customBestOfController.text.trim());
+      if (custom == null || !MatchBook.validStandardBestOf(custom)) {
+        setState(() => _error = 'Enter a positive odd frame count.');
+        return;
+      }
+      _bestOf = custom;
+    }
     final first = _asParticipant(_first, 0);
     final second = _asParticipant(_second, 1);
     if (first == null || second == null) {
@@ -161,6 +235,7 @@ class _NewMatchScreenState extends State<NewMatchScreen> {
       isGuest: false,
       userId: pick.userId,
       avatarUrl: pick.avatarUrl,
+      avatarId: pick.avatarId,
     );
   }
 }
@@ -171,15 +246,19 @@ class _SlotPick {
     required this.guest,
     this.userId,
     this.avatarUrl,
+    this.avatarId = 'cue_01',
   });
 
   const _SlotPick.empty() : this(displayName: '', guest: false);
 
   factory _SlotPick.me(PlayerAccount account) {
     return _SlotPick(
-      displayName: account.displayName.isEmpty ? account.username : account.displayName,
+      displayName: account.displayName.isEmpty
+          ? account.username
+          : account.displayName,
       guest: false,
       userId: account.id,
+      avatarId: account.avatarId,
     );
   }
 
@@ -187,6 +266,7 @@ class _SlotPick {
   final bool guest;
   final String? userId;
   final String? avatarUrl;
+  final String avatarId;
 }
 
 class _SlotEditor extends StatefulWidget {
@@ -241,11 +321,13 @@ class _SlotEditorState extends State<_SlotEditor> {
                   isGuest: pick.guest,
                   userId: pick.userId,
                   avatarUrl: pick.avatarUrl,
+                  avatarId: pick.avatarId,
                 ),
                 trailing: widget.locked
                     ? null
                     : IconButton(
-                        onPressed: () => widget.onChanged(const _SlotPick.empty()),
+                        onPressed: () =>
+                            widget.onChanged(const _SlotPick.empty()),
                         icon: const Icon(Icons.close),
                       ),
               )
@@ -254,24 +336,34 @@ class _SlotEditorState extends State<_SlotEditor> {
                 Align(
                   alignment: Alignment.centerLeft,
                   child: TextButton(
-                    onPressed: () => widget.onChanged(_SlotPick.me(widget.account)),
+                    onPressed: () =>
+                        widget.onChanged(_SlotPick.me(widget.account)),
                     child: const Text('Add me'),
                   ),
                 ),
               TextField(
                 controller: _search,
-                decoration: const InputDecoration(labelText: 'Search registered players'),
+                decoration: const InputDecoration(
+                  labelText: 'Search registered players',
+                ),
                 onChanged: _onSearch,
               ),
               if (_searchError != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
-                  child: Text(_searchError!, style: const TextStyle(color: PotiqColors.danger)),
+                  child: Text(
+                    _searchError!,
+                    style: const TextStyle(color: PotiqColors.danger),
+                  ),
                 ),
               for (final player in _results)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: PlayerAvatar(name: player.displayName, imageUrl: player.avatarUrl),
+                  leading: PlayerAvatar(
+                    name: player.displayName,
+                    imageUrl: player.avatarUrl,
+                    avatarId: player.avatarId,
+                  ),
                   title: Text(player.displayName),
                   subtitle: Text(player.username),
                   onTap: () {
@@ -281,6 +373,7 @@ class _SlotEditorState extends State<_SlotEditor> {
                         guest: false,
                         userId: player.id,
                         avatarUrl: player.avatarUrl,
+                        avatarId: player.avatarId,
                       ),
                     );
                     setState(() => _results = const []);

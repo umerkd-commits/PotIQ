@@ -45,6 +45,7 @@ class TableSnapshot {
     required this.freeBall,
     required this.nominated,
     required this.flukeArmed,
+    this.snookerInPlay = false,
   });
 
   final int reds;
@@ -59,6 +60,7 @@ class TableSnapshot {
   final bool freeBall;
   final SnookerBall? nominated;
   final bool flukeArmed;
+  final bool snookerInPlay;
 }
 
 class FrameState {
@@ -79,6 +81,7 @@ class FrameState {
     required this.freeBall,
     required this.nominated,
     required this.flukeArmed,
+    this.snookerInPlay = false,
     required this.pending,
     required this.frameOver,
     required this.frameWinner,
@@ -105,6 +108,7 @@ class FrameState {
       freeBall: false,
       nominated: null,
       flukeArmed: false,
+      snookerInPlay: false,
       pending: RefereeDecision.none,
       frameOver: false,
       frameWinner: null,
@@ -130,6 +134,7 @@ class FrameState {
   final bool freeBall;
   final SnookerBall? nominated;
   final bool flukeArmed;
+  final bool snookerInPlay;
   final RefereeDecision pending;
   final bool frameOver;
   final int? frameWinner;
@@ -166,6 +171,7 @@ class FrameState {
     Object? touching = _keep,
     bool? freeBall,
     bool? flukeArmed,
+    bool? snookerInPlay,
     Object? nominated = _keep,
     RefereeDecision? pending,
     bool? frameOver,
@@ -192,6 +198,7 @@ class FrameState {
           : touching as SnookerBall?,
       freeBall: freeBall ?? this.freeBall,
       flukeArmed: flukeArmed ?? this.flukeArmed,
+      snookerInPlay: snookerInPlay ?? this.snookerInPlay,
       nominated: identical(nominated, _keep)
           ? this.nominated
           : nominated as SnookerBall?,
@@ -226,6 +233,7 @@ class FrameState {
       freeBall: freeBall,
       nominated: nominated,
       flukeArmed: flukeArmed,
+      snookerInPlay: snookerInPlay,
     );
   }
 }
@@ -242,6 +250,7 @@ class MatchState {
     required this.lastBreakPlayer,
     required this.matchOver,
     required this.matchWinner,
+    this.quickScoring = false,
   });
 
   factory MatchState.start(int bestOf) {
@@ -256,6 +265,7 @@ class MatchState {
       lastBreakPlayer: null,
       matchOver: false,
       matchWinner: null,
+      quickScoring: false,
     );
   }
 
@@ -269,6 +279,7 @@ class MatchState {
   final int? lastBreakPlayer;
   final bool matchOver;
   final int? matchWinner;
+  final bool quickScoring;
 
   int get framesNeeded => bestOf ~/ 2 + 1;
 
@@ -301,6 +312,7 @@ class MatchState {
     Object? lastBreakPlayer = _keep,
     bool? matchOver,
     Object? matchWinner = _keep,
+    bool? quickScoring,
   }) {
     return MatchState(
       bestOf: bestOf ?? this.bestOf,
@@ -319,6 +331,7 @@ class MatchState {
       matchWinner: identical(matchWinner, _keep)
           ? this.matchWinner
           : matchWinner as int?,
+      quickScoring: quickScoring ?? this.quickScoring,
     );
   }
 }

@@ -2,6 +2,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../snooker/data/match_records.dart';
 import '../../snooker/data/supabase_match_repository.dart';
+import '../../snooker/domain/snooker_actions.dart';
 import '../domain/doubles_state.dart';
 import 'doubles_records.dart';
 import 'doubles_remote.dart';
@@ -26,13 +27,24 @@ class SupabaseDoublesRepository implements DoublesRemote {
         });
       }
       await _insertIgnoringDuplicate('matches', doublesMatchRow(match));
-      final existing = await _client.from('match_participants').select('slot').eq('match_id', match.id);
+      final existing = await _client
+          .from('match_participants')
+          .select('slot')
+          .eq('match_id', match.id);
       if (existing.isEmpty) {
-        await _client.from('match_participants').insert(doublesParticipantRows(match));
+        await _client
+            .from('match_participants')
+            .insert(doublesParticipantRows(match));
       } else if (existing.length != 4) {
-        throw const MatchStorageException('The saved doubles players are incomplete, so this match was not changed.');
+        throw const MatchStorageException(
+          'The saved doubles players are incomplete, so this match was not changed.',
+        );
       }
-      final frames = await _client.from('frames').select('id').eq('match_id', match.id).eq('frame_number', 1);
+      final frames = await _client
+          .from('frames')
+          .select('id')
+          .eq('match_id', match.id)
+          .eq('frame_number', 1);
       if (frames.isEmpty) {
         await _client.from('frames').insert(doublesOpeningFrameRow(match));
       }
@@ -44,9 +56,15 @@ class SupabaseDoublesRepository implements DoublesRemote {
   }
 
   @override
-  Future<void> publishAccepted(DoublesMatchRecord before, DoublesMatchRecord after) async {
+  Future<void> publishAccepted(
+    DoublesMatchRecord before,
+    DoublesMatchRecord after,
+  ) async {
     try {
-      await _insertIgnoringDuplicate('scoring_events', doublesEventRow(after.events.last));
+      await _insertIgnoringDuplicate(
+        'scoring_events',
+        doublesEventRow(after.events.last),
+      );
       for (final change in doublesProjectionChanges(before, after)) {
         switch (change) {
           case DoublesInsert(:final table, :final values):
@@ -55,8 +73,16 @@ class SupabaseDoublesRepository implements DoublesRemote {
             await _client.from(table).update(values).eq('id', id);
           case DoublesUpsert(:final table, :final values):
             await _client.from(table).upsert(values);
-          case DoublesDeleteAbove(:final table, :final matchId, :final frameNumber):
-            await _client.from(table).delete().eq('match_id', matchId).gt('frame_number', frameNumber);
+          case DoublesDeleteAbove(
+            :final table,
+            :final matchId,
+            :final frameNumber,
+          ):
+            await _client
+                .from(table)
+                .delete()
+                .eq('match_id', matchId)
+                .gt('frame_number', frameNumber);
         }
       }
     } on MatchStorageException {
@@ -67,22 +93,50 @@ class SupabaseDoublesRepository implements DoublesRemote {
   }
 
   @override
-  Future<List<DoublesMatchRecord>> listMatches(String userId, DoublesMode mode) async {
+  Future<List<DoublesMatchRecord>> listMatches(
+    String userId,
+    DoublesMode mode,
+  ) async {
     try {
-      final rows = await _client.from('matches').select().eq('game_mode', mode.databaseName).order('started_at', ascending: false);
+      final rows = await _client
+          .from('matches')
+          .select()
+          .eq('game_mode', mode.databaseName)
+          .order('started_at', ascending: false);
       final ids = [for (final row in rows) row['id'] as String];
       if (ids.isEmpty) {
         return const [];
       }
-      final participants = await _client.from('match_participants').select().inFilter('match_id', ids);
-      final events = await _client.from('scoring_events').select().inFilter('match_id', ids).order('event_index');
-      final frames = await _client.from('frames').select().inFilter('match_id', ids);
+      final participants = await _client
+          .from('match_participants')
+          .select()
+          .inFilter('match_id', ids);
+      final events = await _client
+          .from('scoring_events')
+          .select()
+          .inFilter('match_id', ids)
+          .order('event_index');
+      final frames = await _client
+          .from('frames')
+          .select()
+          .inFilter('match_id', ids);
       final built = [
         for (final row in rows)
-          ?doublesMatchFromRows(row: row, participants: participants, events: events, frames: frames),
+          ?doublesMatchFromRows(
+            row: row,
+            participants: participants,
+            events: events,
+            frames: frames,
+          ),
       ];
       built.sort((a, b) => b.startedAt.compareTo(a.startedAt));
-      return built.where((match) => match.createdBy == userId || match.players.any((player) => player.userId == userId)).toList();
+      return built
+          .where(
+            (match) =>
+                match.createdBy == userId ||
+                match.players.any((player) => player.userId == userId),
+          )
+          .toList();
     } catch (error) {
       throw MatchStorageException(_message(error));
     }
@@ -92,19 +146,35 @@ class SupabaseDoublesRepository implements DoublesRemote {
   Future<DoublesMatchRecord?> getMatch(String id) async {
     try {
       final rows = await _client.from('matches').select().eq('id', id);
-      if (rows.isEmpty || doublesModeFromDatabase(rows.first['game_mode'] as String?) == null) {
+      if (rows.isEmpty ||
+          doublesModeFromDatabase(rows.first['game_mode'] as String?) == null) {
         return null;
       }
-      final participants = await _client.from('match_participants').select().eq('match_id', id);
-      final events = await _client.from('scoring_events').select().eq('match_id', id).order('event_index');
+      final participants = await _client
+          .from('match_participants')
+          .select()
+          .eq('match_id', id);
+      final events = await _client
+          .from('scoring_events')
+          .select()
+          .eq('match_id', id)
+          .order('event_index');
       final frames = await _client.from('frames').select().eq('match_id', id);
-      return doublesMatchFromRows(row: rows.first, participants: participants, events: events, frames: frames);
+      return doublesMatchFromRows(
+        row: rows.first,
+        participants: participants,
+        events: events,
+        frames: frames,
+      );
     } catch (error) {
       throw MatchStorageException(_message(error));
     }
   }
 
-  Future<void> _insertIgnoringDuplicate(String table, Map<String, Object?> values) async {
+  Future<void> _insertIgnoringDuplicate(
+    String table,
+    Map<String, Object?> values,
+  ) async {
     try {
       await _client.from(table).insert(values);
     } on PostgrestException catch (error) {
@@ -126,7 +196,9 @@ class SupabaseDoublesRepository implements DoublesRemote {
 
   String _message(Object error) {
     final text = error.toString();
-    if (text.contains('23514') || text.contains('matches_best_of') || text.contains('matches_game_mode')) {
+    if (text.contains('23514') ||
+        text.contains('matches_best_of') ||
+        text.contains('matches_game_mode')) {
       return 'This doubles match does not fit the saved match rules.';
     }
     return 'The doubles match could not be saved. Check your connection and try again.';
@@ -138,6 +210,7 @@ Map<String, Object?> doublesMatchRow(DoublesMatchRecord match) {
     'id': match.id,
     'created_by': match.createdBy,
     'game_mode': match.mode.databaseName,
+    'scoring_method': match.scoringMethod.name,
     'best_of': match.bestOf,
     'status': match.state.matchOver ? 'completed' : 'live',
     'winner_slot': match.state.matchWinner,
@@ -157,13 +230,18 @@ List<Map<String, Object?>> doublesParticipantRows(DoublesMatchRecord match) {
         'guest_player_id': player.isGuest ? player.guestId : null,
         'display_name': player.displayName.trim(),
         'is_guest': player.isGuest,
+        'avatar_id': player.avatarId,
       },
   ];
 }
 
 Map<String, Object?> doublesOpeningFrameRow(DoublesMatchRecord match) {
-  final completed = match.state.completedFrames.where((frame) => frame.frameNumber == 1);
-  final breaker = completed.isEmpty ? match.state.frame.breaker : completed.first.breakerSlot;
+  final completed = match.state.completedFrames.where(
+    (frame) => frame.frameNumber == 1,
+  );
+  final breaker = completed.isEmpty
+      ? match.state.frame.breaker
+      : completed.first.breakerSlot;
   return {
     'id': match.frameIdFor(1),
     'match_id': match.id,
@@ -187,6 +265,7 @@ Map<String, Object?> doublesEventRow(DoublesEvent event) {
     'event_type': event.type,
     'points_awarded': event.pointsAwarded,
     'awarded_to_slot': event.awardedToTeam,
+    'shot_duration_ms': event.shotDurationMs,
     'undoes_event_id': event.undoesEventId,
     'metadata': actionToJson(event.action),
     'created_at': event.createdAt.toIso8601String(),
@@ -225,7 +304,10 @@ class DoublesDeleteAbove extends DoublesWrite {
   final int frameNumber;
 }
 
-List<DoublesWrite> doublesProjectionChanges(DoublesMatchRecord before, DoublesMatchRecord after) {
+List<DoublesWrite> doublesProjectionChanges(
+  DoublesMatchRecord before,
+  DoublesMatchRecord after,
+) {
   final changes = <DoublesWrite>[];
   final completed = after.state.completedFrames;
   if (completed.length > before.state.completedFrames.length) {
@@ -256,7 +338,8 @@ List<DoublesWrite> doublesProjectionChanges(DoublesMatchRecord before, DoublesMa
       }),
     );
   }
-  if (!after.state.matchOver && after.state.frameNumber != before.state.frameNumber) {
+  if (!after.state.matchOver &&
+      after.state.frameNumber != before.state.frameNumber) {
     changes.add(
       DoublesInsert('frames', {
         'id': after.frameIds[after.state.frameNumber],
@@ -269,8 +352,12 @@ List<DoublesWrite> doublesProjectionChanges(DoublesMatchRecord before, DoublesMa
     );
   }
   if (completed.length < before.state.completedFrames.length) {
-    changes.add(DoublesDeleteAbove('frame_results', after.id, completed.length));
-    changes.add(DoublesDeleteAbove('frames', after.id, after.state.frameNumber));
+    changes.add(
+      DoublesDeleteAbove('frame_results', after.id, completed.length),
+    );
+    changes.add(
+      DoublesDeleteAbove('frames', after.id, after.state.frameNumber),
+    );
     changes.add(
       DoublesUpdate('frames', after.frameIdFor(after.state.frameNumber), {
         'status': 'live',
@@ -312,11 +399,13 @@ DoublesMatchRecord? doublesMatchFromRows({
           isGuest: raw['is_guest'] == true,
           userId: raw['user_id'] as String?,
           guestId: raw['guest_player_id'] as String?,
+          avatarId: raw['avatar_id'] as String? ?? 'cue_01',
         ),
   ]..sort((a, b) => a.slot.compareTo(b.slot));
   final stored = [
     for (final raw in events)
-      if (raw is Map && raw['match_id'] == id) _event(Map<String, dynamic>.from(raw)),
+      if (raw is Map && raw['match_id'] == id)
+        _event(Map<String, dynamic>.from(raw)),
   ]..sort((a, b) => a.eventIndex.compareTo(b.eventIndex));
   final frameIds = <int, String>{};
   for (final event in stored) {
@@ -324,20 +413,38 @@ DoublesMatchRecord? doublesMatchFromRows({
   }
   for (final raw in frames) {
     if (raw['match_id'] == id) {
-      frameIds.putIfAbsent(_int(raw['frame_number']), () => raw['id'] as String);
+      frameIds.putIfAbsent(
+        _int(raw['frame_number']),
+        () => raw['id'] as String,
+      );
     }
   }
   final bestOf = _int(row['best_of']);
   final state = DoublesBook.replay(mode, bestOf, stored);
-  frameIds.putIfAbsent(state.frameNumber, () => stored.isEmpty ? newEntityId() : stored.last.frameId);
+  frameIds.putIfAbsent(
+    state.frameNumber,
+    () => stored.isEmpty ? newEntityId() : stored.last.frameId,
+  );
   return DoublesMatchRecord(
     id: id,
     createdBy: row['created_by'] as String,
     mode: mode,
+    scoringMethod: switch (row['scoring_method']) {
+      'quick' => DoublesScoringMethod.quick,
+      'detailed' => DoublesScoringMethod.detailed,
+      // Preserve pre-migration rows by inferring Quick from their actual events.
+      null =>
+        stored.any((event) => event.action is RecordQuickVisit)
+            ? DoublesScoringMethod.quick
+            : DoublesScoringMethod.detailed,
+      _ => DoublesScoringMethod.detailed,
+    },
     bestOf: bestOf,
     players: players,
     startedAt: DateTime.parse(row['started_at'] as String).toUtc(),
-    endedAt: row['ended_at'] == null ? null : DateTime.parse(row['ended_at'] as String).toUtc(),
+    endedAt: row['ended_at'] == null
+        ? null
+        : DateTime.parse(row['ended_at'] as String).toUtc(),
     state: state,
     events: stored,
     frameIds: frameIds,
@@ -357,8 +464,15 @@ DoublesEvent _event(Map<String, dynamic> row) {
     playerSlot: row['player_slot'] == null ? null : _int(row['player_slot']),
     userId: row['user_id'] as String?,
     guestPlayerId: row['guest_player_id'] as String?,
-    pointsAwarded: row['points_awarded'] == null ? 0 : _int(row['points_awarded']),
-    awardedToTeam: row['awarded_to_slot'] == null ? null : _int(row['awarded_to_slot']),
+    pointsAwarded: row['points_awarded'] == null
+        ? 0
+        : _int(row['points_awarded']),
+    awardedToTeam: row['awarded_to_slot'] == null
+        ? null
+        : _int(row['awarded_to_slot']),
+    shotDurationMs: row['shot_duration_ms'] == null
+        ? null
+        : _int(row['shot_duration_ms']),
     undoesEventId: row['undoes_event_id'] as String?,
   );
 }

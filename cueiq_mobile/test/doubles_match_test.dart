@@ -8,11 +8,220 @@ import 'package:cueiq_mobile/features/doubles/data/doubles_store.dart';
 import 'package:cueiq_mobile/features/doubles/data/supabase_doubles_repository.dart';
 import 'package:cueiq_mobile/features/doubles/domain/doubles_state.dart';
 import 'package:cueiq_mobile/features/doubles/domain/doubles_stats.dart';
+import 'package:cueiq_mobile/features/doubles/domain/doubles_table.dart';
 import 'package:cueiq_mobile/features/snooker/domain/snooker_actions.dart';
 import 'package:cueiq_mobile/features/snooker/domain/snooker_ball.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test(
+    'V2 quick pots record the acknowledged player, ball, rotation, and replay',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'potiq-doubles-v2-quick-',
+      );
+      final repository = LocalDoublesRepository(
+        v1: DoublesStore(root: Directory('${directory.path}/v1')),
+        v2: DoublesStore(root: Directory('${directory.path}/v2')),
+      );
+      final started = await repository.startMatch(
+        createdBy: 'player-1',
+        mode: DoublesMode.v2,
+        scoringMethod: DoublesScoringMethod.quick,
+        bestOf: 3,
+        players: const [
+          DoublesPlayer(
+            slot: 0,
+            displayName: 'A1',
+            isGuest: false,
+            userId: 'player-1',
+          ),
+          DoublesPlayer(slot: 1, displayName: 'B1', isGuest: true),
+          DoublesPlayer(slot: 2, displayName: 'A2', isGuest: true),
+          DoublesPlayer(slot: 3, displayName: 'B2', isGuest: true),
+        ],
+      );
+      final afterRed = (await repository.commit(
+        started,
+        DoublesTable.quickPotAction(started.state.frame, SnookerBall.red),
+        shotDurationMs: 2300,
+      )).match!;
+      expect(afterRed.events.single.playerSlot, 0);
+      expect(afterRed.events.single.userId, 'player-1');
+      expect(afterRed.events.single.shotDurationMs, 2300);
+      expect(
+        (afterRed.events.single.action as RecordQuickVisit).pottedBall,
+        SnookerBall.red,
+      );
+      expect(afterRed.state.frame.striker, 2);
+      expect(afterRed.state.frame.awaitingColour, isTrue);
+
+      final afterColour = (await repository.commit(
+        afterRed,
+        DoublesTable.quickPotAction(afterRed.state.frame, SnookerBall.yellow),
+      )).match!;
+      expect(afterColour.events.last.playerSlot, 2);
+      expect(
+        (afterColour.events.last.action as RecordQuickVisit).pottedBall,
+        SnookerBall.yellow,
+      );
+      expect(afterColour.state.frame.striker, 0);
+      expect(afterColour.state.frame.awaitingColour, isFalse);
+      expect(afterColour.state.contributions, [1, 0, 2, 0]);
+
+      final afterNextRed = (await repository.commit(
+        afterColour,
+        DoublesTable.quickPotAction(afterColour.state.frame, SnookerBall.red),
+      )).match!;
+      expect(afterNextRed.events.last.playerSlot, 0);
+      expect(afterNextRed.state.frame.striker, 2);
+      expect(afterNextRed.state.frame.reds, 13);
+      expect(afterNextRed.state.frame.awaitingColour, isTrue);
+      expect(afterNextRed.state.contributions, [2, 0, 2, 0]);
+
+      final reopened = LocalDoublesRepository(
+        v1: DoublesStore(root: Directory('${directory.path}/v1')),
+        v2: DoublesStore(root: Directory('${directory.path}/v2')),
+      );
+      final loaded = (await reopened.getMatch(started.id))!;
+      expect(loaded.scoringMethod, DoublesScoringMethod.quick);
+      expect(loaded.events.map((event) => event.playerSlot), [0, 2, 0]);
+      expect(loaded.events.first.shotDurationMs, 2300);
+      expect(loaded.state.frame.striker, 2);
+      expect(loaded.state.frame.awaitingColour, isTrue);
+      expect(
+        (loaded.events.last.action as RecordQuickVisit).pottedBall,
+        SnookerBall.red,
+      );
+
+      final undone = (await reopened.undo(loaded)).match!;
+      expect(undone.state.frame.striker, 0);
+      expect(undone.state.frame.awaitingColour, isFalse);
+      expect(undone.state.frame.reds, 14);
+      expect(undone.state.contributions, [1, 0, 2, 0]);
+      final replayed = DoublesBook.replay(DoublesMode.v2, 3, undone.events);
+      expect(replayed.frame.striker, 0);
+      expect(replayed.frame.awaitingColour, isFalse);
+      expect(replayed.frame.reds, 14);
+
+      final undoneColour = (await reopened.undo(undone)).match!;
+      expect(undoneColour.state.frame.striker, 2);
+      expect(undoneColour.state.frame.awaitingColour, isTrue);
+      expect(undoneColour.state.frame.reds, 14);
+      expect(undoneColour.state.contributions, [1, 0, 0, 0]);
+    },
+  );
+
+  test('a potted Doubles escape is counted once and is undo aware', () {
+    var match = DoublesBook.start(
+      id: 'escape-stats',
+      createdBy: 'player-a',
+      mode: DoublesMode.v1,
+      bestOf: 1,
+      frameId: 'escape-stats-frame',
+      startedAt: DateTime.utc(2026, 12, 7),
+      players: const [
+        DoublesPlayer(
+          slot: 0,
+          displayName: 'A1',
+          isGuest: false,
+          userId: 'player-a1',
+        ),
+        DoublesPlayer(
+          slot: 1,
+          displayName: 'B1',
+          isGuest: false,
+          userId: 'player-b1',
+        ),
+        DoublesPlayer(
+          slot: 2,
+          displayName: 'A2',
+          isGuest: false,
+          userId: 'player-a2',
+        ),
+        DoublesPlayer(
+          slot: 3,
+          displayName: 'B2',
+          isGuest: false,
+          userId: 'player-b2',
+        ),
+      ],
+    );
+    match = DoublesBook.commit(match, const MarkSnookerLaid()).match!;
+    match = DoublesBook.commit(match, const PotBall(SnookerBall.red)).match!;
+
+    var stats = DoublesStatistics.fromMatches([match], 'player-b1');
+    expect(stats.escapeAttempts, 1);
+    expect(stats.successfulEscapes, 1);
+    expect(stats.pots, 1);
+
+    match = DoublesBook.undo(match).match!;
+    stats = DoublesStatistics.fromMatches([match], 'player-b1');
+    expect(stats.escapeAttempts, 0);
+    expect(stats.successfulEscapes, 0);
+  });
+
+  test(
+    'V1 quick visit persists as one numeric event and undo replays it',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'potiq-doubles-quick-',
+      );
+      final repository = LocalDoublesRepository(
+        v1: DoublesStore(root: Directory('${directory.path}/v1')),
+        v2: DoublesStore(root: Directory('${directory.path}/v2')),
+      );
+      final started = await repository.startMatch(
+        createdBy: 'player-1',
+        mode: DoublesMode.v1,
+        scoringMethod: DoublesScoringMethod.quick,
+        bestOf: 3,
+        players: const [
+          DoublesPlayer(
+            slot: 0,
+            displayName: 'A1',
+            isGuest: false,
+            userId: 'player-1',
+          ),
+          DoublesPlayer(slot: 1, displayName: 'B1', isGuest: true),
+          DoublesPlayer(slot: 2, displayName: 'A2', isGuest: true),
+          DoublesPlayer(slot: 3, displayName: 'B2', isGuest: true),
+        ],
+      );
+      expect(started.scoringMethod, DoublesScoringMethod.quick);
+      final scored = (await repository.commit(
+        started,
+        const RecordQuickVisit(
+          points: 25,
+          tableState: QuickVisitTableState.redsRemain,
+          redsRemaining: 12,
+        ),
+        shotDurationMs: 55000,
+      )).match!;
+      expect(scored.state.frame.scores, [25, 0]);
+      expect(scored.state.contributions, [25, 0, 0, 0]);
+      expect(scored.state.frame.reds, 12);
+      expect(scored.state.frame.striker, 1);
+      expect(scored.state.breaks.single.points, 25);
+      expect(scored.events.single.action, isA<RecordQuickVisit>());
+      expect(scored.events.single.shotDurationMs, isNull);
+
+      final reopened = LocalDoublesRepository(
+        v1: DoublesStore(root: Directory('${directory.path}/v1')),
+        v2: DoublesStore(root: Directory('${directory.path}/v2')),
+      );
+      final loaded = (await reopened.getMatch(started.id))!;
+      expect(loaded.scoringMethod, DoublesScoringMethod.quick);
+      expect(loaded.events.single.action, isA<RecordQuickVisit>());
+
+      final undone = (await reopened.undo(loaded)).match!;
+      expect(undone.state.frame.scores, [0, 0]);
+      expect(undone.state.frame.reds, 15);
+      expect(undone.events.last.isUndo, isTrue);
+      expect((await reopened.getMatch(started.id))!.state.frame.scores, [0, 0]);
+    },
+  );
+
   test(
     'undo restores the score and a new store reopens the same history',
     () async {
@@ -195,7 +404,8 @@ void main() {
       expect(loaded.match.state.contributions[0], 1);
 
       final rewritten = jsonDecode(await file.readAsString()) as Map;
-      expect(rewritten['schemaVersion'], 2);
+      expect(rewritten['schemaVersion'], DoublesStore.schemaVersion);
+      expect(loaded.match.events.single.shotDurationMs, isNull);
       final preserved =
           jsonDecode(await File('${file.path}.prev').readAsString()) as Map;
       expect(preserved['schemaVersion'], 1);
@@ -243,6 +453,103 @@ void main() {
       hasLength(2),
     );
   });
+
+  test('Supabase match rows preserve Quick setup before the first event', () {
+    for (final mode in DoublesMode.values) {
+      final quick = _sample(
+        bestOf: 3,
+        mode: mode,
+        scoringMethod: DoublesScoringMethod.quick,
+      );
+      final row = doublesMatchRow(quick);
+      expect(row['scoring_method'], 'quick');
+      final restored = doublesMatchFromRows(
+        row: Map<String, dynamic>.from(row),
+        participants: doublesParticipantRows(quick),
+        events: const [],
+        frames: [doublesOpeningFrameRow(quick)],
+      );
+      expect(restored?.scoringMethod, DoublesScoringMethod.quick);
+
+      final detailed = _sample(bestOf: 3, mode: mode);
+      final oldSchemaRow = Map<String, dynamic>.from(doublesMatchRow(detailed))
+        ..remove('scoring_method');
+      final restoredDetailed = doublesMatchFromRows(
+        row: oldSchemaRow,
+        participants: doublesParticipantRows(detailed),
+        events: const [],
+        frames: [doublesOpeningFrameRow(detailed)],
+      );
+      expect(restoredDetailed?.scoringMethod, DoublesScoringMethod.detailed);
+    }
+
+    // Before the new match column is installed, a legacy event log remains a
+    // valid source for matches that have already recorded a Quick action.
+    final started = DoublesBook.start(
+      id: 'legacy-quick',
+      createdBy: 'player-1',
+      mode: DoublesMode.v1,
+      scoringMethod: DoublesScoringMethod.quick,
+      bestOf: 3,
+      players: _players(),
+      frameId: 'legacy-frame',
+      startedAt: DateTime.utc(2026, 12, 7),
+    );
+    final quickEvent = DoublesBook.commit(
+      started,
+      const RecordQuickVisit(
+        points: 10,
+        tableState: QuickVisitTableState.redsRemain,
+        redsRemaining: 14,
+      ),
+      now: DateTime.utc(2026, 12, 7),
+    ).match!.events.single;
+    final legacyRow = Map<String, dynamic>.from(doublesMatchRow(started))
+      ..remove('scoring_method');
+    final restoredLegacyQuick = doublesMatchFromRows(
+      row: legacyRow,
+      participants: doublesParticipantRows(started),
+      events: [doublesEventRow(quickEvent)],
+      frames: [doublesOpeningFrameRow(started)],
+    );
+    expect(restoredLegacyQuick?.scoringMethod, DoublesScoringMethod.quick);
+  });
+
+  test(
+    'remote empty Quick match reloads with its configured scoring method',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'potiq-doubles-remote-quick-',
+      );
+      final remote = _MemoryDoublesRemote();
+      final creator = LocalDoublesRepository(
+        v1: DoublesStore(root: Directory('${directory.path}/creator-v1')),
+        v2: DoublesStore(root: Directory('${directory.path}/creator-v2')),
+        remote: remote,
+      );
+      final started = await creator.startMatch(
+        createdBy: 'player-1',
+        mode: DoublesMode.v2,
+        scoringMethod: DoublesScoringMethod.quick,
+        bestOf: 3,
+        players: _players(),
+      );
+
+      expect(started.events, isEmpty);
+      expect(remote.matches[started.id]!['scoring_method'], 'quick');
+
+      final secondDevice = LocalDoublesRepository(
+        v1: DoublesStore(root: Directory('${directory.path}/device-v1')),
+        v2: DoublesStore(root: Directory('${directory.path}/device-v2')),
+        remote: remote,
+      );
+      final restored = await secondDevice.getMatch(started.id);
+
+      expect(restored, isNotNull);
+      expect(restored!.events, isEmpty);
+      expect(restored.scoringMethod, DoublesScoringMethod.quick);
+    },
+  );
 
   test('break-off annotation records the opening doubles player without changing rotation', () async {
     final directory = await Directory.systemTemp.createTemp('potiq-break-off-');
@@ -309,6 +616,7 @@ void main() {
       final scored = await repository.commit(
         started,
         const PotBall(SnookerBall.red),
+        shotDurationMs: 4200,
       );
       expect(scored.notice, LocalDoublesRepository.pendingNotice);
       expect(scored.match!.state.contributions, [1, 0, 0, 0]);
@@ -320,6 +628,8 @@ void main() {
       expect(remote.events[started.id], hasLength(1));
       expect(remote.events[started.id]!.single['player_slot'], 0);
       expect(remote.events[started.id]!.single['awarded_to_slot'], 0);
+      expect(remote.events[started.id]!.single['shot_duration_ms'], 4200);
+      expect(synced.events.single.shotDurationMs, 4200);
       expect(remote.participants[started.id]!.map((player) => player['slot']), [
         0,
         1,
@@ -431,11 +741,16 @@ List<DoublesPlayer> _players() {
   ];
 }
 
-DoublesMatchRecord _sample({required int bestOf}) {
+DoublesMatchRecord _sample({
+  required int bestOf,
+  DoublesMode mode = DoublesMode.v1,
+  DoublesScoringMethod scoringMethod = DoublesScoringMethod.detailed,
+}) {
   return DoublesBook.start(
     id: 'match-sample',
     createdBy: 'player-1',
-    mode: DoublesMode.v1,
+    mode: mode,
+    scoringMethod: scoringMethod,
     bestOf: bestOf,
     players: _players(),
     frameId: 'frame-1',

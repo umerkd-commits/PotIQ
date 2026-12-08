@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'match_records.dart';
+import '../../match_archive/match_archive_snapshot_sync.dart';
 
 /// A versioned, per-match event log stored on the phone.
 ///
@@ -10,11 +11,12 @@ import 'match_records.dart';
 /// required by the current single-scorer table. It is not a global order
 /// shared by future devices.
 class LocalMatchStore {
-  LocalMatchStore({required this.root});
+  LocalMatchStore({required this.root, this.archiveSync});
 
   static const schemaVersion = 1;
 
   final Directory root;
+  final MatchArchiveSnapshotSync? archiveSync;
 
   Future<String> deviceId() async {
     final file = File('${root.path}/device.json');
@@ -24,13 +26,23 @@ class LocalMatchStore {
       return saved;
     }
     final id = newEntityId();
-    await _writeAtomic(file, jsonEncode({'schemaVersion': schemaVersion, 'deviceId': id}));
+    await _writeAtomic(
+      file,
+      jsonEncode({'schemaVersion': schemaVersion, 'deviceId': id}),
+    );
     return id;
   }
 
   Future<void> save(LocalMatchSnapshot snapshot) async {
     final file = _matchFile(snapshot.match.id);
-    await _writeAtomic(file, jsonEncode(snapshot.toJson()));
+    final json = snapshot.toJson();
+    await _writeAtomic(file, jsonEncode(json));
+    scheduleMatchArchiveSync(
+      sync: archiveSync,
+      gameMode: 'snooker_standard',
+      matchId: snapshot.match.id,
+      payload: json,
+    );
   }
 
   Future<LocalMatchSnapshot?> load(String matchId) async {
@@ -65,7 +77,9 @@ class LocalMatchStore {
       return;
     }
     await save(
-      snapshot.copyWith(uploadedEventIds: {...snapshot.uploadedEventIds, eventId}),
+      snapshot.copyWith(
+        uploadedEventIds: {...snapshot.uploadedEventIds, eventId},
+      ),
     );
   }
 
@@ -101,7 +115,9 @@ class LocalMatchStore {
       return previous;
     }
     if (await target.exists()) {
-      throw LocalMatchRecoveryException('The saved match at ${target.path} could not be read.');
+      throw LocalMatchRecoveryException(
+        'The saved match at ${target.path} could not be read.',
+      );
     }
     return null;
   }
@@ -185,12 +201,20 @@ class LocalEventRecord {
       type: json['type']! as String,
       action: actionFromJson(_asMap(json['action'])),
       createdAt: DateTime.parse(json['createdAt']! as String).toUtc(),
-      playerSlot: json['playerSlot'] == null ? null : _asInt(json['playerSlot']),
+      playerSlot: json['playerSlot'] == null
+          ? null
+          : _asInt(json['playerSlot']),
       userId: json['userId'] as String?,
       guestPlayerId: json['guestPlayerId'] as String?,
-      pointsAwarded: json['pointsAwarded'] == null ? 0 : _asInt(json['pointsAwarded']),
-      awardedToSlot: json['awardedToSlot'] == null ? null : _asInt(json['awardedToSlot']),
-      shotDurationMs: json['shotDurationMs'] == null ? null : _asInt(json['shotDurationMs']),
+      pointsAwarded: json['pointsAwarded'] == null
+          ? 0
+          : _asInt(json['pointsAwarded']),
+      awardedToSlot: json['awardedToSlot'] == null
+          ? null
+          : _asInt(json['awardedToSlot']),
+      shotDurationMs: json['shotDurationMs'] == null
+          ? null
+          : _asInt(json['shotDurationMs']),
       undoesEventId: json['undoesEventId'] as String?,
     );
     return LocalEventRecord(
@@ -213,7 +237,10 @@ class LocalMatchSnapshot {
   final SnookerMatch match;
   final List<LocalEventRecord> records;
 
-  Set<String> get uploadedEventIds => {for (final record in records) if (record.uploaded) record.event.id};
+  Set<String> get uploadedEventIds => {
+    for (final record in records)
+      if (record.uploaded) record.event.id,
+  };
 
   List<StoredEvent> get pendingEvents => [
     for (final record in records)
@@ -256,9 +283,13 @@ class LocalMatchSnapshot {
               'userId': player.userId,
               'guestId': player.guestId,
               'avatarUrl': player.avatarUrl,
+              'avatarId': player.avatarId,
             },
         ],
-        'frameIds': {for (final entry in match.frameIds.entries) '${entry.key}': entry.value},
+        'frameIds': {
+          for (final entry in match.frameIds.entries)
+            '${entry.key}': entry.value,
+        },
       },
       'events': [for (final record in records) record.toJson()],
     };
@@ -268,13 +299,18 @@ class LocalMatchSnapshot {
     final header = _asMap(json['match']);
     final origin = json['originDeviceId']! as String;
     final records = [
-      for (final raw in json['events'] as List? ?? const []) LocalEventRecord.fromJson(_asMap(raw)),
+      for (final raw in json['events'] as List? ?? const [])
+        LocalEventRecord.fromJson(_asMap(raw)),
     ];
-    final events = [for (final record in records) record.event._withMatch(header['id']! as String)];
+    final events = [
+      for (final record in records)
+        record.event._withMatch(header['id']! as String),
+    ];
     final bestOf = _asInt(header['bestOf']);
     final state = MatchBook.replay(bestOf, events);
     final frameIds = <int, String>{
-      for (final entry in _asMap(header['frameIds']).entries) int.parse(entry.key): entry.value as String,
+      for (final entry in _asMap(header['frameIds']).entries)
+        int.parse(entry.key): entry.value as String,
     };
     return LocalMatchSnapshot(
       originDeviceId: origin,
@@ -292,10 +328,13 @@ class LocalMatchSnapshot {
               userId: _asMap(raw)['userId'] as String?,
               guestId: _asMap(raw)['guestId'] as String?,
               avatarUrl: _asMap(raw)['avatarUrl'] as String?,
+              avatarId: _asMap(raw)['avatarId'] as String? ?? 'cue_01',
             ),
         ],
         startedAt: DateTime.parse(header['startedAt']! as String).toUtc(),
-        endedAt: header['endedAt'] == null ? null : DateTime.parse(header['endedAt']! as String).toUtc(),
+        endedAt: header['endedAt'] == null
+            ? null
+            : DateTime.parse(header['endedAt']! as String).toUtc(),
         state: state,
         events: events,
         frameIds: frameIds,
@@ -311,10 +350,14 @@ class LocalMatchSnapshot {
   }) async {
     final device = await store.deviceId();
     final previous = await store.load(match.id);
-    final previousRecords = {for (final record in previous?.records ?? const []) record.event.id: record};
+    final previousRecords = {
+      for (final record in previous?.records ?? const [])
+        record.event.id: record,
+    };
     var nextSequence = 0;
     for (final record in previous?.records ?? const <LocalEventRecord>[]) {
-      if (record.originDeviceId == device && record.localSequence > nextSequence) {
+      if (record.originDeviceId == device &&
+          record.localSequence > nextSequence) {
         nextSequence = record.localSequence;
       }
     }
@@ -353,7 +396,11 @@ class LocalMatchSnapshot {
         ),
       );
     }
-    return LocalMatchSnapshot(originDeviceId: previous?.originDeviceId ?? device, match: match, records: records);
+    return LocalMatchSnapshot(
+      originDeviceId: previous?.originDeviceId ?? device,
+      match: match,
+      records: records,
+    );
   }
 }
 

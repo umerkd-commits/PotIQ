@@ -11,6 +11,7 @@ class DoublesPlayer {
     required this.isGuest,
     this.userId,
     this.guestId,
+    this.avatarId = 'cue_01',
   });
 
   final int slot;
@@ -18,6 +19,7 @@ class DoublesPlayer {
   final bool isGuest;
   final String? userId;
   final String? guestId;
+  final String avatarId;
 
   String get identityKey => !isGuest && userId != null
       ? 'user:$userId'
@@ -39,6 +41,7 @@ class DoublesEvent {
     this.guestPlayerId,
     this.pointsAwarded = 0,
     this.awardedToTeam,
+    this.shotDurationMs,
     this.undoesEventId,
   });
 
@@ -55,6 +58,7 @@ class DoublesEvent {
   final String? guestPlayerId;
   final int pointsAwarded;
   final int? awardedToTeam;
+  final int? shotDurationMs;
   final String? undoesEventId;
 
   bool get isUndo => undoesEventId != null;
@@ -65,6 +69,7 @@ class DoublesMatchRecord {
     required this.id,
     required this.createdBy,
     required this.mode,
+    this.scoringMethod = DoublesScoringMethod.detailed,
     required this.bestOf,
     required this.players,
     required this.startedAt,
@@ -77,6 +82,7 @@ class DoublesMatchRecord {
   final String id;
   final String createdBy;
   final DoublesMode mode;
+  final DoublesScoringMethod scoringMethod;
   final int bestOf;
   final List<DoublesPlayer> players;
   final DateTime startedAt;
@@ -123,6 +129,7 @@ class DoublesBook {
     required String id,
     required String createdBy,
     required DoublesMode mode,
+    DoublesScoringMethod scoringMethod = DoublesScoringMethod.detailed,
     required int bestOf,
     required List<DoublesPlayer> players,
     required String frameId,
@@ -136,6 +143,7 @@ class DoublesBook {
       id: id,
       createdBy: createdBy,
       mode: mode,
+      scoringMethod: scoringMethod,
       bestOf: bestOf,
       players: players,
       startedAt: startedAt,
@@ -149,7 +157,17 @@ class DoublesBook {
     DoublesMatchRecord match,
     SnookerAction action, {
     DateTime? now,
+    int? shotDurationMs,
   }) {
+    if ((action is RecordQuickVisit ||
+            action is QuickAddPoints ||
+            action is QuickFoul ||
+            action is EndQuickFrame) &&
+        match.scoringMethod != DoublesScoringMethod.quick) {
+      return const DoublesCommit.rejected(
+        'Select Quick scoring when setting up the match.',
+      );
+    }
     if (action is MarkBreakOff) {
       final validation = _breakOffError(match, action);
       if (validation != null) {
@@ -182,8 +200,13 @@ class DoublesBook {
       playerSlot: eventPlayerSlot,
       userId: participant.isGuest ? null : participant.userId,
       guestPlayerId: participant.isGuest ? participant.guestId : null,
-      pointsAwarded: _points(before, nextState).points,
-      awardedToTeam: _points(before, nextState).team,
+      pointsAwarded: recordedAction is EndQuickFrame
+          ? 0
+          : _points(before, nextState).points,
+      awardedToTeam: recordedAction is EndQuickFrame
+          ? null
+          : _points(before, nextState).team,
+      shotDurationMs: _recordsShotTime(action) ? shotDurationMs : null,
     );
     final frameIds = Map<int, String>.from(match.frameIds);
     if (nextState.frameNumber != before.frameNumber &&
@@ -195,6 +218,7 @@ class DoublesBook {
         id: match.id,
         createdBy: match.createdBy,
         mode: match.mode,
+        scoringMethod: match.scoringMethod,
         bestOf: match.bestOf,
         players: match.players,
         startedAt: match.startedAt,
@@ -207,6 +231,18 @@ class DoublesBook {
       ),
     );
   }
+
+  static bool _recordsShotTime(SnookerAction action) => switch (action) {
+    PotBall() ||
+    PotMultipleReds() ||
+    SafetyShot() ||
+    MissedPot() ||
+    DeclareFoul() ||
+    AccidentalMovement() ||
+    RecordEscapeAttempt() => true,
+    RecordQuickVisit(:final pottedBall) => pottedBall != null,
+    _ => false,
+  };
 
   static DoublesCommit undo(DoublesMatchRecord match, {DateTime? now}) {
     final undone = _undoneIds(match.events);
@@ -238,6 +274,7 @@ class DoublesBook {
         id: match.id,
         createdBy: match.createdBy,
         mode: match.mode,
+        scoringMethod: match.scoringMethod,
         bestOf: match.bestOf,
         players: match.players,
         startedAt: match.startedAt,

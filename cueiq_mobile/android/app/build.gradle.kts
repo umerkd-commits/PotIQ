@@ -1,7 +1,30 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+val releaseKeyPropertiesFile = rootProject.file("key.properties")
+val releaseKeyProperties = Properties().apply {
+    if (releaseKeyPropertiesFile.exists()) {
+        releaseKeyPropertiesFile.inputStream().use { load(it) }
+    }
+}
+val releaseSigningKeys = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+val releaseSigningReady = releaseSigningKeys.all {
+    !releaseKeyProperties.getProperty(it).isNullOrBlank()
+}
+val releaseTaskRequested = gradle.startParameter.taskNames.any {
+    it.contains("release", ignoreCase = true)
+}
+
+if (releaseKeyPropertiesFile.exists() && !releaseSigningReady) {
+    throw GradleException("android/key.properties is incomplete; release signing requires storeFile, storePassword, keyAlias, and keyPassword.")
+}
+if (releaseTaskRequested && !releaseSigningReady) {
+    throw GradleException("Release builds require a protected android/key.properties upload-key configuration. Debug signing is never used for release builds.")
 }
 
 android {
@@ -29,11 +52,20 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        create("release") {
+            if (releaseSigningReady) {
+                storeFile = file(requireNotNull(releaseKeyProperties.getProperty("storeFile")))
+                storePassword = requireNotNull(releaseKeyProperties.getProperty("storePassword"))
+                keyAlias = requireNotNull(releaseKeyProperties.getProperty("keyAlias"))
+                keyPassword = requireNotNull(releaseKeyProperties.getProperty("keyPassword"))
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 }

@@ -8,6 +8,10 @@ class FakeAuthRepository implements AuthRepository {
   PlayerAccount? _account;
   final _changes = StreamController<PlayerAccount?>.broadcast();
   final _notices = StreamController<String>.broadcast();
+  final _recoveryChanges = StreamController<bool>.broadcast();
+  bool _isRecovery = false;
+  String? requestedRecoveryEmail;
+  String? updatedPassword;
   String? _pendingNotice;
 
   @override
@@ -17,6 +21,64 @@ class FakeAuthRepository implements AuthRepository {
       yield pending;
     }
     yield* _notices.stream;
+  }
+
+  @override
+  bool get isPasswordRecovery => _isRecovery;
+
+  @override
+  Stream<bool> get passwordRecoveryChanges => _recoveryChanges.stream;
+
+  void beginPasswordRecovery() {
+    _isRecovery = true;
+    _recoveryChanges.add(true);
+  }
+
+  @override
+  Future<AuthResult> requestPasswordRecovery({required String email}) async {
+    requestedRecoveryEmail = email.trim();
+    return const AuthResult.success();
+  }
+
+  @override
+  Future<AuthResult> updatePassword({required String password}) async {
+    updatedPassword = password;
+    _isRecovery = false;
+    _recoveryChanges.add(false);
+    return const AuthResult.success();
+  }
+
+  @override
+  Future<AuthResult> updateProfile({
+    required String displayName,
+    required String username,
+  }) async {
+    final account = _account;
+    if (account == null) return const AuthResult.failure('Not signed in.');
+    _account = PlayerAccount(
+      id: account.id,
+      email: account.email,
+      displayName: displayName.trim(),
+      username: username.trim(),
+      avatarId: account.avatarId,
+    );
+    _changes.add(_account);
+    return const AuthResult.success();
+  }
+
+  @override
+  Future<AuthResult> updateAvatar({required String avatarId}) async {
+    final account = _account;
+    if (account == null) return const AuthResult.failure('Not signed in.');
+    _account = PlayerAccount(
+      id: account.id,
+      email: account.email,
+      displayName: account.displayName,
+      username: account.username,
+      avatarId: avatarId,
+    );
+    _changes.add(_account);
+    return const AuthResult.success();
   }
 
   void addAuthNotice(String message) {

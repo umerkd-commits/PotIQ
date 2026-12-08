@@ -5,12 +5,14 @@ class PlayerAccount {
     required this.email,
     required this.displayName,
     required this.username,
+    this.avatarId = 'cue_01',
   });
 
   final String id;
   final String email;
   final String displayName;
   final String username;
+  final String avatarId;
 
   String get initials {
     final source = displayName.trim().isEmpty ? username : displayName.trim();
@@ -32,8 +34,7 @@ class AuthResult {
 
   const AuthResult.success() : this._();
 
-  const AuthResult.confirmationRequired()
-    : this._(confirmationRequired: true);
+  const AuthResult.confirmationRequired() : this._(confirmationRequired: true);
 
   const AuthResult.failure(String message) : this._(message: message);
 
@@ -62,4 +63,20 @@ abstract class AuthRepository {
 
   /// Messages from an email confirmation link, including expired or invalid links.
   Stream<String> get authNotices;
+
+  /// True while a verified password-recovery callback is waiting for a new password.
+  bool get isPasswordRecovery;
+
+  Stream<bool> get passwordRecoveryChanges;
+
+  Future<AuthResult> requestPasswordRecovery({required String email});
+
+  Future<AuthResult> updatePassword({required String password});
+
+  Future<AuthResult> updateProfile({
+    required String displayName,
+    required String username,
+  });
+
+  Future<AuthResult> updateAvatar({required String avatarId});
 }

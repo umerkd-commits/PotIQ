@@ -9,10 +9,15 @@ import 'match_repository.dart';
 /// The remote repository remains the authenticated Supabase path. A failed
 /// upload leaves the local event in place and retries the same event id.
 class LocalFirstMatchRepository implements MatchRepository {
-  LocalFirstMatchRepository({required this.remote, required this.store});
+  LocalFirstMatchRepository({
+    required this.remote,
+    required this.store,
+    this.uploadTimeout = const Duration(seconds: 3),
+  });
 
   final SyncingMatchRepository remote;
   final LocalMatchStore store;
+  final Duration uploadTimeout;
 
   static const pendingNotice = 'Saved on this phone. It will sync when the connection is available.';
 
@@ -49,7 +54,10 @@ class LocalFirstMatchRepository implements MatchRepository {
       return result;
     }
     await store.save(await LocalMatchSnapshot.capture(store: store, match: saved));
-    final uploaded = await _uploadPending(saved.id);
+    final uploaded = await _uploadPending(saved.id).timeout(
+      uploadTimeout,
+      onTimeout: () => false,
+    );
     final latest = await store.load(saved.id);
     final match = latest?.match ?? saved;
     if (uploaded) {

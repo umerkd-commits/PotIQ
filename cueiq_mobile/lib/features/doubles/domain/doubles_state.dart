@@ -3,6 +3,10 @@ import '../../snooker/domain/snooker_ball.dart';
 
 enum DoublesMode { v1, v2 }
 
+/// The scoring detail selected when a Doubles match is created.
+/// Quick scoring keeps visit totals and the scorer-reported table state only.
+enum DoublesScoringMethod { detailed, quick }
+
 extension DoublesModeFacts on DoublesMode {
   String get label => switch (this) {
     DoublesMode.v1 => 'Doubles Snooker V1',
@@ -113,6 +117,7 @@ class DoublesTableSnapshot {
     required this.freeBall,
     required this.nominated,
     required this.flukeArmed,
+    required this.snookerInPlay,
   });
 
   final int reds;
@@ -128,6 +133,7 @@ class DoublesTableSnapshot {
   final bool freeBall;
   final SnookerBall? nominated;
   final bool flukeArmed;
+  final bool snookerInPlay;
 }
 
 class DoublesFrame {
@@ -150,6 +156,7 @@ class DoublesFrame {
     required this.freeBall,
     required this.nominated,
     required this.flukeArmed,
+    this.snookerInPlay = false,
     required this.pending,
     required this.frameOver,
     required this.frameWinner,
@@ -178,6 +185,7 @@ class DoublesFrame {
       freeBall: false,
       nominated: null,
       flukeArmed: false,
+      snookerInPlay: false,
       pending: RefereeDecision.none,
       frameOver: false,
       frameWinner: null,
@@ -205,6 +213,7 @@ class DoublesFrame {
   final bool freeBall;
   final SnookerBall? nominated;
   final bool flukeArmed;
+  final bool snookerInPlay;
   final RefereeDecision pending;
   final bool frameOver;
   final int? frameWinner;
@@ -244,6 +253,7 @@ class DoublesFrame {
     bool? freeBall,
     bool? flukeArmed,
     Object? nominated = _keep,
+    bool? snookerInPlay,
     RefereeDecision? pending,
     bool? frameOver,
     Object? frameWinner = _keep,
@@ -271,6 +281,7 @@ class DoublesFrame {
           : touching as SnookerBall?,
       freeBall: freeBall ?? this.freeBall,
       flukeArmed: flukeArmed ?? this.flukeArmed,
+      snookerInPlay: snookerInPlay ?? this.snookerInPlay,
       nominated: identical(nominated, _keep)
           ? this.nominated
           : nominated as SnookerBall?,
@@ -306,6 +317,7 @@ class DoublesFrame {
       freeBall: freeBall,
       nominated: nominated,
       flukeArmed: flukeArmed,
+      snookerInPlay: snookerInPlay,
     );
   }
 }

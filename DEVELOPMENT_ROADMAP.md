@@ -161,9 +161,9 @@ Each mode is a separate release inside the phase. A mode starts only when its se
 
 Recommended order:
 
-1. Shootout and Shootout V2, after the clock schedule, timeout penalty, and scoring profile are set. If they use standard snooker scoring, they depend on Phase 7.
+1. Unified Shootout — local gameplay, standard scoring integration, clock reconciliation, recovery and original synthesized audio playback are implemented. Physical-device verification remains.
 2. Doubles, after rotation is specified.
-3. Century Mode, after its rules are supplied.
+3. Century Mode — implemented locally from the confirmed rules in `SCORING_RULES.md` section 2.3.
 4. Points Mode, after its rules are supplied.
 
 Exit criteria per mode:
@@ -351,10 +351,9 @@ Answer the first group before the tenancy milestone. Answer the second group bef
 ### Before later features
 
 13. Doubles rotation.
-14. The full rules of Century Mode.
+14. Century Mode rules are confirmed and implemented; this item is complete.
 15. The full rules of Points Mode.
-16. Shootout: scoring profile, the elapsed second when the shot clock becomes 10 seconds, timeout penalty, and the result when 15 minutes expire.
-17. Shootout V2: scoring profile and timeout penalty.
+16. Shootout: complete physical-device timer/audio verification.
 18. 8-ball and 9-ball variation tables in [SCORING_RULES.md](SCORING_RULES.md).
 19. Ranking scope and formula.
 20. First tournament format.

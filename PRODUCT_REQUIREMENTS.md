@@ -1,5 +1,12 @@
 # PotIQ Product Requirements
 
+## Current release corrections (owner-confirmed, 2026-12-08)
+
+- American 8-Ball and 9-Ball Pool are intentionally excluded from the initial release. Keep existing code preserved but hidden from launch navigation.
+- Quick Scoring is available to Free, active trial, active Premium, and expired Premium accounts. This exception applies only to Quick Scoring; all other existing Premium gates remain in force.
+- The internal complimentary PotIQ Premium trial duration is 10 days. This supersedes earlier 14-day/21-day complimentary account trial proposals. Store-managed introductory trials remain a separate mechanism and are not changed by this decision.
+- Points Mode gameplay has been accepted by the owner; do not repeat its comprehensive gameplay QA absent a regression caused by a later change.
+
 Status: architecture baseline, 2026-12-02.
 
 This document states what PotIQ is for, who it serves, and what each experience must do. Items marked **Confirmed** come from the product specification. Items marked **Proposed** are architecture recommendations that still need approval. Items marked **Unresolved** must be decided before the related feature is built. This document does not invent the missing rules of custom game formats. Those gaps are listed in [SCORING_RULES.md](SCORING_RULES.md).
@@ -318,30 +325,79 @@ Registration methods:
 
 Subscription behaviour:
 
-- Each new eligible player receives one free trial. The proposed length is 14 days. The length is stored on the plan, not in the app.
-- The server starts the trial. The client cannot choose the end date.
-- The player can see status and the renewal date.
-- Prices are regional and configurable. The initial proposals are PKR 2,000 per month for Pakistan and AED 30 per month for the UAE. They are not approved list prices and are not hardcoded.
-- Billing is recurring and monthly once a payment channel is connected.
-- The player can cancel. Access continues until the paid or trial period ends, then the subscription expires.
-- Expiry does not delete the profile, match history, or statistics.
-- A founder can invite players, attach a promotion or an extended trial to that invitation, and see who registered with it.
-- An operator can grant promotional access or extend a trial without a store purchase.
-- The same entitlement can be paid through the Apple App Store, Google Play, or a web checkout. The web provider is not chosen.
+- Offer weekly, monthly, and annual auto-renewing plans through native Apple App Store and Google Play subscription mechanisms.
+- Registration is free and does not collect payment details. After registration, show a Free vs Premium comparison with Continue Free and Start Premium Free Trial options. The one-time PotIQ-managed, server-authoritative complimentary trial is 10 days, requires no payment method or store purchase, and never auto-charges. Do not configure Apple, Google Play, or RevenueCat introductory trials. Paid access begins only after the player explicitly completes a native store purchase. This 10-day rule supersedes older 14/21-day complimentary trial text in historical notes.
+- The selected subscription converts to its paid renewal according to the store terms unless the player cancels using the applicable store process. PotIQ displays the actual localized price, period, trial eligibility/duration, expected first billing date, renewal terms, and cancellation instructions before purchase confirmation.
+- The server verifies store transactions and owns entitlement state. The client cannot choose eligibility, trial dates, or paid periods. Handle renewal, cancellation, expiry, refund, revocation, restore, cross-device access, and store billing states.
+- Approved target prices per market are documented in `PRE_LAUNCH_PROGRESS.md`; actual App Store/Google Play price points must be recorded separately after configuration. These targets are not hardcoded client prices. The app displays store-returned localized prices.
 
-**Not implemented yet.** No payment SDK, no charge, and no price constant is added while the core player app is still being built. Email and password registration already exists. Google and Apple sign-in are required before subscriptions launch and are not part of this documentation change.
+Owner-approved psychological price targets (not yet verified store prices):
 
-**Proposed enforcement.** A server function reports whether the player currently has access. Paid features call that function. Profile reads and match-history reads do not. Status shown in the app comes from that function, including the currency and amount for the player's price row.
+| Market | Currency | Weekly | Monthly | Annual |
+|---|---|---:|---:|---:|
+| UAE | AED | 12.99 | 29.99 | 269.99 |
+| Pakistan | PKR | 799 | 1,999 | 16,999 |
+| United Kingdom | GBP | 2.99 | 6.99 | 59.99 |
+| India | INR | 249 | 599 | 3,499 |
+| China | CNY | 12 | 28 | 238 |
+| Thailand | THB | 49 | 129 | 999 |
+| Malaysia | MYR | 5.99 | 14.99 | 129.99 |
+| Hong Kong | HKD | 23 | 58 | 488 |
+| Saudi Arabia | SAR | 12.99 | 29.99 | 269.99 |
+| Qatar | QAR | 12.99 | 29.99 | 269.99 |
+| Oman | OMR | 1.29 | 2.99 | 26.99 |
+| Singapore | SGD | 3.99 | 9.99 | 89.99 |
+
+Select the nearest supported storefront price point within approximately 5% of a target. If Apple or Google has no suitable tier, leave that market pending; record configured store prices separately from these approved targets. EU distribution is excluded at launch; defer other storefronts with unresolved mandatory compliance requirements.
+
+### Apple App Store Connect price write and read-back — 2026-12-08
+
+The owner-approved price targets above have now been configured on the three existing Apple subscription products through the approved RevenueCat product-store plan. Apple API read-back confirmed these price points. At the time of the price write, RevenueCat reported incomplete metadata. English (U.S.) descriptions and reviewer notes were saved afterward, but the screenshots remain missing and current review readiness has not been re-read. No purchase, TestFlight distribution, or public sale was verified.
+
+| Market | Apple currency | Weekly actual | Monthly actual | Annual actual | Note |
+|---|---|---:|---:|---:|---|
+| UAE | AED | 12.99 | 29.99 | 269.99 | Targets matched |
+| Pakistan | PKR | 799 | 1,999 | 16,999 | Targets matched |
+| United Kingdom | GBP | 2.99 | 6.99 | 59.99 | Targets matched |
+| India | INR | 249 | 599 | 3,499 | Targets matched per latest owner decision |
+| China | CNY | Not configured | 45 (existing) | Not configured | Deferred; existing monthly price was preserved |
+| Thailand | THB | 49 | 129 | 999 | Targets matched |
+| Malaysia | MYR | 5.99 | 14.99 | 129.90 | Annual nearest supported point; target is 129.99 |
+| Hong Kong | HKD | 23 | 58 | 488 | Targets matched |
+| Saudi Arabia | SAR | 12.99 | 29.99 | 269.99 | Targets matched |
+| Qatar | QAR | 12.99 | 29.99 | 269.99 | Targets matched |
+| Oman | USD | 3.39 | 7.79 | 70.00 | Apple uses USD; nearest supported points to OMR targets are within 1.1% using the Central Bank of Oman’s fixed USD 2.6008/OMR peg ([source](https://cbo.gov.om/Pages/FixedPeg.aspx)) |
+| Singapore | SGD | 3.99 | 9.99 | 89.99 | Targets matched |
+
+Existing Apple product IDs remain potiq_premium_weekly (6844275905), potiq_premium_monthly (6844226453), and potiq_premium_annual (6844275733) in the existing PotIQ Premium subscription group. No store products were created by the price plan. New weekly and annual availability is limited to the 11 configured markets above, with automatic availability in newly added territories disabled. Existing monthly prices/availability in other territories were left unchanged; this includes the pre-existing EU and China exposure, which must be restricted by an App Store Connect Account Holder before distribution. The current App Manager API role could not perform that restriction.
+
+### Apple localization/review fields updated — 2026-12-08
+
+Saved English (U.S.) display names and descriptions on all three existing products. The descriptions are within Apple's 45-character limit.
+
+| Product | Display name | Description |
+|---|---|---|
+| Weekly | PotIQ Premium | Premium modes, multiplayer & insights. |
+| Monthly | PotIQ Premium | Premium modes, multiplayer & insights. |
+| Annual | PotIQ Premium | Premium modes, multiplayer & insights. |
+
+Saved this navigation note on each product: “To view this subscription, create a PotIQ account (registration is free), open Profile > PotIQ Premium, and select a plan. Apple handles billing in the native purchase sheet. PotIQ displays the actual App Store-returned price and terms before purchase.” Genuine review screenshots remain missing. They must show the actual PotIQ paywall with the store-returned catalog in a supported approved storefront. The current local Premium screen is unsuitable because it shows an active non-renewing entitlement and only the monthly offer.
+
+RevenueCat’s existing current offering now maps $rc_weekly, $rc_monthly, and $rc_annual to the existing Test Store and Apple products and the existing potiq_pro entitlement. All Apple and Test Store products have no native trial duration. The custom PotIQ paywall is in the app; RevenueCat’s “no attached paywall” verification notice is expected for that custom UI. Review screenshot fields remain empty on all three Apple products. No Apple sandbox purchase has validated the prices and offering together.
+
+- Expiry does not delete the profile or historical match data. Retain the data and restore access to eligible features after verified resubscription.
+- No registration-triggered, manual client-granted, promotional, or web-checkout entitlement is implied by this requirement.
+
+**Implemented locally; real store verification remains pending.** The Flutter app uses RevenueCat's native StoreKit/Google Play Billing integration and the Supabase service verifies RevenueCat events before granting access. Store product IDs, offers, paid agreements, sandbox transactions, webhook secrets and hosted function deployment still require external configuration. No production purchase or entitlement is claimed by local testing.
+
+**Enforcement.** A server-owned verified entitlement controls Premium access at both client and backend boundaries. The Free tier includes basic manual Standard Snooker and Doubles in both formats, Quick Scoring for compatible modes, basic history for Standard/Doubles, and essential account, subscription, privacy, and deletion controls. Century, Team Century, Shootout, Points, shared multiplayer/QR, advanced history/statistics/head-to-head, Elo/global rankings, Friends/discovery/community activity, and advanced insights require an active verified Premium trial or paid entitlement. 8-Ball and 9-Ball are hidden and excluded from the initial release. Expiry preserves all recorded data.
 
 **Unresolved.**
 
-- Which features lock when the trial or subscription ends.
-- How "eligible" is defined beyond "this account has not already had a player trial or paid player subscription." A second account by the same person is not yet prevented.
-- Whether the proposed prices include tax.
-- Which country selects the price: the store's storefront, a country on the profile, or another rule.
-- The web payment provider.
-- Whether a failed renewal has a grace period before access ends.
-- Whether cancellation on iOS and Android must be completed in the store's subscription settings. The server must not mark a store subscription canceled until the store says so.
+- Google Play price points, regional availability, products and RevenueCat mappings are not configured or verified. For Apple, the approved target markets are configured, but the old monthly product’s broader territory availability (including EU and deferred China) must be restricted by the Account Holder before distribution; verify all store-returned values in sandbox.
+- How to prevent a second account belonging to the same person from claiming the one-time PotIQ trial beyond account-level controls; do not require a native store trial or payment method.
+- Whether target prices include tax. The store supplies the final localized price.
+- Whether a failed renewal has a grace period before access ends; follow store billing-state requirements and do not invent a grace period.
 
 ## 12. Notifications and achievements
 
@@ -358,7 +414,7 @@ The following are not requirements of this baseline:
 - Video streaming of tables.
 - Coaching content.
 - Automatic computer vision of balls on the table.
-- Invented rules for Century Mode, Points Mode, doubles rotation, or the shootout clock change.
+- Invented rules beyond the supplied Century Mode and Points Mode decisions, or unconfirmed doubles rotation and shootout clock behavior.
 
 ## 14. Non-functional requirements
 

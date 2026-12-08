@@ -60,7 +60,10 @@ abstract final class PotiqTheme {
           foregroundColor: PotiqColors.canvas,
           disabledBackgroundColor: PotiqColors.surfaceRaised,
           disabledForegroundColor: PotiqColors.textDisabled,
-          minimumSize: const Size.fromHeight(52),
+          // A height-only size uses infinite width. That is valid for buttons
+          // stretched by a Column, but breaks controls in GridView, Wrap, and
+          // Row layouts (including the Quick Scoring keypad).
+          minimumSize: const Size(0, 52),
           textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(18),

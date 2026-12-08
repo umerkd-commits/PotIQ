@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:cueiq_mobile/features/authentication/auth_repository.dart';
@@ -11,6 +12,57 @@ import 'package:cueiq_mobile/features/snooker/domain/snooker_ball.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test(
+    'Quick Scoring survives offline persistence, reopen, and undo replay',
+    () async {
+      final harness = await _Harness.create();
+      harness.sync.offline = true;
+      var match = await harness.repository.startMatch(
+        createdBy: 'player-1',
+        bestOf: 1,
+        players: const [
+          MatchParticipant(slot: 0, displayName: 'Alex', isGuest: true),
+          MatchParticipant(slot: 1, displayName: 'Sam', isGuest: true),
+        ],
+      );
+      match = (await harness.repository.commit(
+        match,
+        const SetQuickScoring(true),
+      )).match!;
+      match = (await harness.repository.commit(
+        match,
+        const QuickAddPoints(side: 0, points: 40),
+      )).match!;
+      match = (await harness.repository.commit(
+        match,
+        const QuickAddPoints(side: 1, points: 10),
+      )).match!;
+      match = (await harness.repository.commit(
+        match,
+        const EndQuickFrame(1),
+      )).match!;
+      expect(match.state.matchWinner, 1);
+
+      final reopened = LocalFirstMatchRepository(
+        remote: harness.sync,
+        store: LocalMatchStore(root: harness.directory),
+      );
+      var loaded = (await reopened.getMatch(match.id))!;
+      expect(loaded.usesQuickScoring, isTrue);
+      expect(loaded.state.matchWinner, 1);
+      expect(loaded.state.completedFrames.single.scores, [40, 10]);
+      expect(
+        loaded.events.map((event) => event.action),
+        contains(isA<QuickAddPoints>()),
+      );
+
+      loaded = (await reopened.undo(loaded)).match!;
+      expect(loaded.state.matchOver, isFalse);
+      expect(loaded.state.frame.scores, [40, 10]);
+      expect(MatchBook.replay(1, loaded.events).frame.scores, [40, 10]);
+    },
+  );
+
   test('an accepted shot is durable before upload and a rejected shot is not stored', () async {
     final harness = await _Harness.create();
     final match = await harness.repository.startMatch(
@@ -151,6 +203,33 @@ void main() {
     await harness.sync.publishAccepted(synced, synced);
     expect(harness.sync.attempts, [eventId, eventId, eventId]);
     expect(harness.sync.stored, [eventId]);
+  });
+
+  test('a stalled remote upload cannot block local scoring confirmation', () async {
+    final harness = await _Harness.create();
+    harness.sync.uploadGate = Completer<void>();
+    final repository = LocalFirstMatchRepository(
+      remote: harness.sync,
+      store: harness.store,
+      uploadTimeout: const Duration(milliseconds: 20),
+    );
+    final started = await repository.startMatch(
+      createdBy: 'player-1',
+      bestOf: 1,
+      players: const [
+        MatchParticipant(slot: 0, displayName: 'Player 1', isGuest: true),
+        MatchParticipant(slot: 1, displayName: 'Player 2', isGuest: true),
+      ],
+    );
+
+    final result = await repository.commit(started, const SetQuickScoring(true));
+
+    expect(result.match!.state.quickScoring, isTrue);
+    expect(result.error, LocalFirstMatchRepository.pendingNotice);
+    expect((await harness.store.load(started.id))!.pendingEvents, hasLength(1));
+    expect(harness.sync.sawDurableFileFirst, isTrue);
+    harness.sync.uploadGate!.complete();
+    await harness.directory.delete(recursive: true);
   });
 
   test('Fluke and a mixed multi-red shot survive offline recovery with the same event order', () async {
@@ -309,7 +388,10 @@ void main() {
       repository.indexOf('Future<void> _syncProjection'),
     );
     expect(insert, contains("from('scoring_events').insert"));
-    expect(insert, contains(".select('id').eq('id', event.id)"));
+    expect(
+      insert.replaceAll(RegExp(r'\s+'), ''),
+      contains(".select('id').eq('id',event.id)"),
+    );
     expect(insert, isNot(contains('.update(')));
     expect(insert, isNot(contains('.delete(')));
   });
@@ -346,6 +428,7 @@ class _RecordingSync implements SyncingMatchRepository {
   var offline = false;
   var remoteDown = false;
   var sawDurableFileFirst = false;
+  Completer<void>? uploadGate;
 
   @override
   Future<void> publishAccepted(SnookerMatch before, SnookerMatch after) async {
@@ -359,6 +442,7 @@ class _RecordingSync implements SyncingMatchRepository {
       );
     }
     sawDurableFileFirst = true;
+    if (uploadGate != null) await uploadGate!.future;
     if (offline) {
       throw StateError('offline');
     }

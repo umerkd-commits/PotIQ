@@ -239,49 +239,35 @@ Doubles reuses standard-snooker ball values only if the product owner says doubl
 
 **Confirmed.**
 
-- Century Mode is a custom PotIQ format.
-- It has its own scoring module.
-- Its rules were discussed before this repository existed. Those rules are not in the repository and are not restated here.
-- Ordinary snooker rules must not be substituted to fill the gap.
+- Independent PotIQ mode for 2–10 players. Randomize the opening order once and retain that order, skipping players who reach their targets.
+- Setup supports a common target (100, 200, 300, or a custom positive target) or a positive individual target for every player. Targets remain fixed for the match.
+- On-table values are yellow 2, green 3, brown 4, blue 5, pink 6, black 7, and an optional single red worth 10. There is no red-colour-red sequence. A successful pot continues the player's visit.
+- A successful non-yellow colour returns to its original spot. Each yellow pot prompts the scorer to respot all colours or leave yellow off its spot; the choice is event-recorded and does not change the turn.
+- An ordinary missed colour ends the visit without a deduction. If red is enabled, a missed red deducts 10 points and ends the visit. Red actions are omitted when the match has no red.
+- Reaching the exact target completes that player and removes them from future turns. A pot that would exceed target is rejected and must be recorded with the explicit Foul action.
+- The scorer records fouls. The deduction is the higher of 4 points or the involved-ball value and is charged to the offender. No physical foul detection or additional foul categories are implied.
+- When only one player remains incomplete, that last player loses and the match ends. The scorer may also end the match manually. Manual end does not create a winner-ranking rule.
+- Century has its own deterministic scoring engine, event log, undo/replay, local-first storage, history, results, and statistics. Its records are separate from Standard Snooker, Doubles, and Points Mode; no Supabase schema is used.
 
-**Unresolved. The module cannot be implemented until these are answered.**
-
-- What is the objective: reach exactly 100, reach at least 100, or compile the highest break?
-- Who competes: one player, two players, or more?
-- Is the table a standard 15-red snooker layout?
-- Which pots score, and which values are used?
-- Do fouls exist, and what do they cost?
-- Is there a shot clock or a match clock?
-- How does the attempt end: a miss, a foul, clearing the table, or reaching the target?
-- What is a win, a loss, and a draw?
-- Are statistics centuries, attempts, or a custom rating?
-- How does a club configure the mode, if anything is configurable?
-
-No proposed scoring baseline is included, because any baseline would be an invented rule set.
+The app tracks logical ball availability and respot decisions, not physical table coordinates. The implementation lives in `cueiq_mobile/lib/features/century/`.
 
 ### 2.4 Points Mode
 
-**Confirmed.**
+The owner’s current decisions in the Codex project conversation supersede the older unknown-rules draft below. Points Mode is a multi-player standard snooker frame with its own circular settlement engine. Support 2–12 active players; the scorer selects a planned frame count, but manually ends the match. Successful pots retain the visit, misses pass without a deduction, and the shared foul interface records automatic/confirmed foul value, free-ball decision and current-position/replay choice.
 
-- Points Mode is a custom PotIQ format.
-- It has its own scoring module.
-- Its specific rules are not in the repository.
-- Ordinary snooker rules must not be substituted to fill the gap.
+At match creation, randomize the initial playing order exactly once and persist it as each participant's fixed numbered seat. Keep that visual seat order throughout the match and after reconnect/recovery; never sort active player bars by frame result, bank, balance or break. Playing rotation is separate: each new frame starts with the previous frame's highest scorer, followed by the existing ranked frame order; tied scores preserve prior order. A frame-boundary joiner receives a new seat after existing seats, and a departing player does not renumber those who remain.
 
-**Unresolved.**
+After each frame, rank players by their final adjusted frame score (preserving old order for ties), then add each player’s score minus the next player’s score in circular order to their point bank. A configurable per-player T deduction is charged each frame and credited to the separate T account. Keep T out of actual-money conversion and the club bill. Currency, money-per-point, and T rates are retained per frame and changes take effect next frame. Players join/leave only at frame boundaries; joiners start at zero; leavers close their full historic monetary balance in the accounting ledger with no discount and keep their history. Closing is bookkeeping only, not a player-to-player payment or transfer.
 
-- What is a point, and how is it scored?
-- Is the contest a target score, a time period, or a fixed number of visits?
-- How many players or teams take part?
-- Which balls are on the table?
-- Do fouls, free balls, and frames exist?
-- How is the winner decided?
-- What can a club configure?
-- Which statistics does the mode produce?
+The mode uses Standard Snooker gameplay transitions but its own scoring consequences. An ordinary foul deducts the confirmed value from the offender’s frame score without an immediate incoming-player credit. If the incoming player requires a replay, the original deduction remains and the logical table state is restored for the offender. Replay pots are not credited to the replay taker; if that player later misses, their replay pot total is deducted from the giver’s frame score. A foul during replay credits the confirmed value to the giver’s frame score. All adjustments are event-recorded and included in final frame scores before circular settlement. At launch, money calculations are exclusively for allocating actual club expenses: there is no wagering, player-to-player winnings or payouts, or payment processing. The final club bill uses each active player's authoritative accumulated monetary balance by currency and excludes T and already-closed departed balances. Only negative-balance players participate in club-expense allocation; positive and zero balances are not charged or used as credit offsets. If the negative monetary pool exceeds the actual bill, distribute the surplus equally as capped reductions, iteratively redistributing reductions when a player's payable reaches zero. Use integer minor units and deterministic remainder allocation. If the pool is below the bill, preserve each negative player's original liability and show the uncovered shortfall; do not allocate it to positive-balance players. A positive bill with no negative-balance player is an invariant error. Store the final bill allocation separately from gameplay balances and preserve historical per-frame rates. Points history remains separate from other modes and accessible after final settlement.
 
-No proposed scoring baseline is included.
+T is the per-player points deduction credited to the separate Table Bank. Explain that T should ideally cover or slightly exceed estimated table cost per frame. An optional calculator may estimate `ceil((hourly cost × estimated frame minutes ÷ 60) ÷ (players × monetary value per point))`; it is advisory and never forces the selected value. T may be changed at most once per session, prospectively from the next frame, without altering completed frame history.
+
+**Implementation limits:** the scoring model stores ball counts and snooker phase state but not physical ball coordinates, so replay restores the exact logical scoring state, not table coordinates. If a match changes currency code between frames, historical balances remain separated by currency; no foreign-exchange rule is defined for converting them into one club-bill currency. Cross-device Supabase sync also awaits an approved additive schema and repository implementation. Do not apply migrations without approval.
 
 ### 2.5 Shootout
+
+**Superseded:** the draft below is retained for historical context only. The owner's later unified Shootout decision in section 2.7 is authoritative; do not implement the V1/V2 split or the 10-second clock change.
 
 **Confirmed.**
 
@@ -320,6 +306,8 @@ Match creation fails while any required field is null.
 
 ### 2.6 Shootout V2
 
+**Superseded:** this separate V2 proposal is retained for historical context only. Use the unified Shootout requirements in section 2.7.
+
 **Confirmed.**
 
 - The shot clock is 15 seconds per shot.
@@ -344,6 +332,20 @@ shot_clock_schedule:
 scoring_profile: null
 timeout_penalty: null
 ```
+
+### 2.7 Unified Shootout — current owner-approved rules
+
+This section supersedes the earlier V1 and V2 drafts above.
+
+- There is one mode, **Shootout**, with a selectable overall duration of 15, 20, 30, or a positive custom number of minutes, or Unlimited.
+- Every match has a fixed 15-second shot clock per physical shot. It starts when a visit becomes active and immediately restarts after each successful legal red or colour pot; the same player continues the visit. The overall match clock is never reset by a pot. Misses, fouls, and timeouts keep their existing player-transition behavior.
+- A shot-clock expiry is a distinct, auditable zero-point visit-end event. It is not a foul and awards no foul points. Preserve the three-second transition before the next player's shot clock starts. Overall match expiry takes precedence if both deadlines are reached together.
+- At overall match expiry, immediately freeze the score and end play. A higher score wins; a tie is a draw. No unfinished shot, foul, or timeout is applied at that boundary.
+- Use the existing Standard Snooker engine for scoring, fouls, referee decisions, frames, and best-of conventions. The Shootout engine owns the clocks and does not change Standard Snooker behavior.
+- Local event history and clock timestamps must recover without extending elapsed time. No Shootout Supabase schema is approved.
+- Audio controls/service are part of the client; playback must use supplied original or properly licensed audio assets.
+
+**Current implementation limits:** local persistence and deterministic clock reconciliation are implemented. Original synthesized audio assets, an `audioplayers` adapter, separate music/effects controls, persisted settings and master volume are implemented. Device-level timer, animation, and audible playback behavior still requires physical-device verification.
 
 ## 3. Discipline B — Pool
 
@@ -448,7 +450,7 @@ A legal shot action names the ball pocketed, if any, and declares that the lowes
 **Confirmed.**
 
 - Rankings and statistics do not mix snooker, 8-ball, and 9-ball.
-- Mode-specific statistics stay with the mode when the mode is not comparable to the discipline's standard match. Century, Points, Shootout, and Shootout V2 are treated as non-comparable until the product owner says a statistic is shared with standard snooker.
+- Mode-specific statistics stay with the mode when the mode is not comparable to the discipline's standard match. Century, Points, and unified Shootout are treated as non-comparable until the product owner says a statistic is shared with standard snooker.
 - Adding a ninth format means adding a module, a catalog row, a snapshot schema, and tests. It does not mean editing a central switch of special cases.
 
 **Proposed match lifecycle for every format.**
@@ -472,7 +474,7 @@ Each engine, once its unresolved rules are answered, needs tests for:
 - Frame or rack completion.
 - Match completion.
 - Idempotent application notes live at the server envelope, and the pure engine itself stays free of database identity. The server tests cover duplicate `client_event_id`.
-- Clock expiry for Shootout and Shootout V2, including a schedule that changes the shot clock only at the configured elapsed second.
+- Clock expiry for unified Shootout, including 15-second timeouts, transition timing, lifecycle recovery, and immediate overall expiry.
 - A regression test that Century and Points fixtures are not accepted by the standard snooker engine.
 
 A fixture names the rules snapshot. Tests do not depend on an unstated default.
@@ -484,9 +486,9 @@ This order is a recommendation. It does not authorize coding before the architec
 1. Envelope, snapshot validation, and the dispatch table.
 2. Standard snooker, after its unresolved list is closed or explicitly reduced to a first playable subset the product owner signs.
 3. 8-ball and 9-ball, after their variation tables are filled.
-4. Shootout and Shootout V2, after clocks and penalties are filled. They should be built after the scoring profile they depend on, if they depend on one.
+4. Unified Shootout, using the owner-confirmed rules in section 2.7 and the Standard Snooker engine as a one-way dependency.
 5. Doubles, after rotation is specified.
-6. Century Mode and Points Mode, after their rules are written down by the product owner.
+6. Century Mode — implemented locally using the owner-confirmed rules in section 2.3. Points Mode has its own confirmed rules and separate implementation.
 
 Formats further down the list stay disabled in the catalog. The dispatch table returns "mode not available" rather than running a relative's engine.
 
@@ -501,4 +503,4 @@ The shortest path to a first scoring milestone is a written decision for standar
 - Match length field.
 - Who may enter events.
 
-Century Mode, Points Mode, doubles rotation, and the shootout transition cannot be drafted by the engineering team without becoming invented rules.
+Doubles extensions remain unresolved. Unified Shootout's confirmed rules and current implementation limits are documented in section 2.7. Century Mode’s confirmed rules are documented in section 2.3; Points Mode’s confirmed settlement and replay rules are documented in section 2.4.

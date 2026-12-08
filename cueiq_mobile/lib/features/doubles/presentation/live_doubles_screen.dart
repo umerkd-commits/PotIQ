@@ -1,11 +1,22 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/potiq_colors.dart';
 import '../../../core/widgets/potiq_frame_strip.dart';
+import '../../live_match/presentation/dedicated_scoreboard_screen.dart';
+import '../../live_match/presentation/scoreboard_mappers.dart';
 import '../../snooker/data/match_records.dart';
 import '../../snooker/domain/snooker_actions.dart';
 import '../../snooker/domain/snooker_ball.dart';
+import '../../snooker/domain/snooker_state.dart';
 import '../../snooker/presentation/ball_style.dart';
+import '../../snooker/presentation/snooker_foul_decision_sheet.dart';
+import '../../snooker/presentation/shot_timer_display.dart';
+import '../../snooker/presentation/snooker_tactical_controls.dart';
+import '../../snooker/presentation/quick_scoring_panel.dart';
+import '../../rulebook/domain/rulebook_content.dart';
+import '../../rulebook/presentation/rulebook_screen.dart';
 import '../data/doubles_records.dart';
 import '../data/doubles_repository.dart';
 import '../domain/doubles_state.dart';
@@ -22,6 +33,7 @@ class LiveDoublesScreen extends StatefulWidget {
   final DoublesRepository repository;
 
   static const undoKey = Key('doubles-undo');
+  static const scoreboardKey = Key('doubles-dedicated-scoreboard');
 
   @override
   State<LiveDoublesScreen> createState() => _LiveDoublesScreenState();
@@ -31,12 +43,29 @@ class _LiveDoublesScreenState extends State<LiveDoublesScreen> {
   late DoublesMatchRecord _match;
   String? _error;
   String? _notice;
+  var _busy = false;
   var _details = false;
+  late final Stopwatch _shotStopwatch;
+  Timer? _shotTicker;
+  Duration _shotElapsed = Duration.zero;
+
+  bool get _quickScoring => _match.scoringMethod == DoublesScoringMethod.quick;
 
   @override
   void initState() {
     super.initState();
     _match = widget.match;
+    _shotStopwatch = Stopwatch()..start();
+    _shotTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() => _shotElapsed = _shotStopwatch.elapsed);
+    });
+  }
+
+  @override
+  void dispose() {
+    _shotTicker?.cancel();
+    _shotStopwatch.stop();
+    super.dispose();
   }
 
   @override
@@ -44,6 +73,7 @@ class _LiveDoublesScreenState extends State<LiveDoublesScreen> {
     final state = _match.state;
     final frame = state.frame;
     final locked =
+        _busy ||
         state.matchOver ||
         frame.frameOver ||
         frame.pending != RefereeDecision.none;
@@ -62,6 +92,11 @@ class _LiveDoublesScreenState extends State<LiveDoublesScreen> {
           ],
         ),
         actions: [
+          RulebookAppBarAction(
+            mode: _match.mode == DoublesMode.v1
+                ? RulebookMode.doublesV1
+                : RulebookMode.doublesV2,
+          ),
           IconButton(
             key: LiveDoublesScreen.undoKey,
             onPressed: _match.events.any((event) => !event.isUndo)
@@ -75,38 +110,59 @@ class _LiveDoublesScreenState extends State<LiveDoublesScreen> {
             icon: const Icon(Icons.history_rounded),
             tooltip: 'Match history',
           ),
+          IconButton(
+            key: LiveDoublesScreen.scoreboardKey,
+            onPressed: _showDedicatedScoreboard,
+            icon: const Icon(Icons.tv_outlined),
+            tooltip: 'Open read-only scoreboard',
+          ),
         ],
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
-          Row(
-            children: [
-              _TeamScore(
-                name: DoublesRotation.teamName(0),
-                players: [
-                  _match.player(0).displayName,
-                  _match.player(2).displayName,
-                ],
-                score: frame.scores[0],
-                framesWon: state.framesWon[0],
-                active: DoublesRotation.teamOf(frame.striker) == 0,
-              ),
-              const SizedBox(width: 8),
-              _TeamScore(
-                name: DoublesRotation.teamName(1),
-                players: [
-                  _match.player(1).displayName,
-                  _match.player(3).displayName,
-                ],
-                score: frame.scores[1],
-                framesWon: state.framesWon[1],
-                active: DoublesRotation.teamOf(frame.striker) == 1,
-              ),
-            ],
-          ),
-          const SizedBox(height: 9),
-          _TeamLead(scores: frame.scores),
+          if (!_quickScoring)
+            Row(
+              children: [
+                _TeamScore(
+                  name: DoublesRotation.teamName(0),
+                  players: [
+                    _match.player(0).displayName,
+                    _match.player(2).displayName,
+                  ],
+                  score: frame.scores[0],
+                  framesWon: state.framesWon[0],
+                  active: DoublesRotation.teamOf(frame.striker) == 0,
+                ),
+                const SizedBox(width: 8),
+                _TeamScore(
+                  name: DoublesRotation.teamName(1),
+                  players: [
+                    _match.player(1).displayName,
+                    _match.player(3).displayName,
+                  ],
+                  score: frame.scores[1],
+                  framesWon: state.framesWon[1],
+                  active: DoublesRotation.teamOf(frame.striker) == 1,
+                ),
+              ],
+            ),
+          if (!_quickScoring) ...[
+            const SizedBox(height: 9),
+            _TeamLead(scores: frame.scores),
+          ] else
+            QuickScoringPanel(
+              names: const ['Team A', 'Team B'],
+              scores: frame.scores,
+              locked: locked,
+              canUndo: _match.events.isNotEmpty,
+              onAddPoints: (side, points) =>
+                  _commit(QuickAddPoints(side: side, points: points)),
+              onFoul: (side, points) =>
+                  _commit(QuickFoul(offenderSide: side, points: points)),
+              onUndo: _undo,
+              onEndFrame: _endQuickFrame,
+            ),
           const SizedBox(height: 9),
           PotiqFrameStrip(
             frameCount: state.bestOf,
@@ -121,134 +177,211 @@ class _LiveDoublesScreenState extends State<LiveDoublesScreen> {
             ],
           ),
           const SizedBox(height: 10),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(13),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    state.matchOver
-                        ? '${DoublesRotation.teamName(state.matchWinner!)} wins the match'
-                        : 'At the table: ${DoublesRotation.role(frame.striker)} ${striker.displayName}',
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'On ${DoublesTable.ballOnLabel(frame)} · ${frame.reds} reds remaining · ${DoublesTable.pointsRemaining(frame)} points left',
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Break ${frame.currentBreak} · ${DoublesRotation.role(frame.striker)} highest ${state.highestFor(frame.striker)}',
-                  ),
-                  if (frame.cueBallInHand) const Text('Cue ball in hand'),
-                ],
+          if (!_quickScoring)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(13),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      state.matchOver
+                          ? '${DoublesRotation.teamName(state.matchWinner!)} wins the match'
+                          : 'At the table: ${DoublesRotation.role(frame.striker)} ${striker.displayName}',
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'On ${DoublesTable.ballOnLabel(frame)} · ${frame.reds} reds remaining · ${DoublesTable.pointsRemaining(frame)} points left',
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Break ${frame.currentBreak} · ${DoublesRotation.role(frame.striker)} highest ${state.highestFor(frame.striker)}',
+                    ),
+                    if (frame.cueBallInHand) const Text('Cue ball in hand'),
+                  ],
+                ),
               ),
             ),
-          ),
+          if (!_quickScoring)
+            _DoublesShotTimer(
+              elapsed: _shotElapsed,
+              running: _shotStopwatch.isRunning,
+              onToggle: _toggleShotTimer,
+            ),
           if (_error != null)
             Text(_error!, style: const TextStyle(color: PotiqColors.danger)),
           if (_notice != null) Text(_notice!),
           const SizedBox(height: 6),
-          _DoublesLastShot(match: _match),
+          if (!_quickScoring) _DoublesLastShot(match: _match),
           const SizedBox(height: 8),
           if (frame.pending != RefereeDecision.none)
             _Decision(frame: frame, onAction: _commit),
+          if (!_quickScoring)
+            SnookerTacticalControls(
+              snookered: frame.snookerInPlay,
+              locked: locked,
+              keyPrefix: 'doubles',
+              onMarkSnookered: () => _commit(const MarkSnookerLaid()),
+              onSuccessfulEscape: () =>
+                  _commit(const RecordEscapeAttempt(successful: true)),
+              onFailedEscape: () => _foul(escapeAttempt: true),
+            ),
           const SizedBox(height: 4),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final ball in SnookerBall.values)
-                BallButton(
-                  key: Key('doubles-ball-${ball.name}'),
-                  ball: ball,
-                  enabled: !locked && DoublesTable.canPot(frame, ball),
-                  onPressed: locked ? null : () => _commit(PotBall(ball)),
-                ),
-            ],
-          ),
-          ExpansionTile(
-            title: const Text('Special Actions'),
-            tilePadding: EdgeInsets.zero,
-            children: [
-              ListTile(
-                title: Text(
-                  frame.flukeArmed ? 'Cancel Fluke marker' : 'Fluke next pot',
-                ),
-                onTap: locked
-                    ? null
-                    : () => _commit(SetFlukeMarker(!frame.flukeArmed)),
-              ),
-              if (frame.reds >= 2 &&
-                  !frame.awaitingColour &&
-                  !frame.coloursPhase)
-                ListTile(
-                  title: const Text('Multiple reds on one shot'),
-                  onTap: locked ? null : _multipleReds,
-                ),
-              if (frame.pending == RefereeDecision.none && !_breakOffMarked)
-                if (_openingShot case final opening?)
+          if (!_quickScoring)
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final ball in SnookerBall.values)
+                  BallButton(
+                    key: Key('doubles-ball-${ball.name}'),
+                    ball: ball,
+                    enabled: !locked && DoublesTable.canPot(frame, ball),
+                    onPressed: locked ? null : () => _commit(PotBall(ball)),
+                  ),
+              ],
+            ),
+          if (!_quickScoring)
+            ExpansionTile(
+              title: const Text('Special Actions'),
+              leading: const Icon(Icons.tune_rounded),
+              tilePadding: EdgeInsets.zero,
+              children: [
+                if (!_quickScoring) ...[
                   ListTile(
+                    leading: const Icon(Icons.auto_awesome_outlined),
                     title: Text(
-                      'Mark opening break-off · ${_match.player(opening.playerSlot!).displayName}',
+                      frame.flukeArmed
+                          ? 'Cancel Fluke marker'
+                          : 'Fluke next pot',
                     ),
                     onTap: locked
                         ? null
-                        : () => _commit(MarkBreakOff(opening.id)),
+                        : () => _commit(SetFlukeMarker(!frame.flukeArmed)),
                   ),
-            ],
-          ),
+                  if (frame.reds >= 2 &&
+                      !frame.awaitingColour &&
+                      !frame.coloursPhase)
+                    ListTile(
+                      leading: const Icon(Icons.filter_2_rounded),
+                      title: const Text('Multiple reds on one shot'),
+                      onTap: locked ? null : _multipleReds,
+                    ),
+                  if (frame.pending == RefereeDecision.none && !_breakOffMarked)
+                    if (_openingShot case final opening?)
+                      ListTile(
+                        leading: const Icon(Icons.sports_outlined),
+                        title: Text(
+                          'Mark opening break-off · ${_match.player(opening.playerSlot!).displayName}',
+                        ),
+                        onTap: locked
+                            ? null
+                            : () => _commit(MarkBreakOff(opening.id)),
+                      ),
+                ],
+                ListTile(
+                  leading: const Icon(Icons.warning_amber_rounded),
+                  title: const Text('Accidental movement'),
+                  onTap: locked ? null : _accidentalMovement,
+                ),
+              ],
+            ),
           const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            children: [
-              OutlinedButton(
-                onPressed: locked ? null : () => _commit(const MissedPot()),
-                child: const Text('Miss'),
-              ),
-              OutlinedButton(
-                onPressed: locked ? null : () => _commit(const SafetyShot()),
-                child: const Text('Safety'),
-              ),
-              OutlinedButton(
-                onPressed: locked ? null : _foul,
-                child: const Text('Foul'),
-              ),
-              OutlinedButton(
-                onPressed: locked
-                    ? null
-                    : () => _commit(const DeclareStalemate()),
-                child: const Text('Stalemate'),
-              ),
-              OutlinedButton(
-                onPressed: state.matchOver ? null : _concede,
-                child: const Text('Concede frame'),
-              ),
-            ],
-          ),
+          if (!_quickScoring)
+            Wrap(
+              spacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: locked ? null : () => _commit(const MissedPot()),
+                  icon: const Icon(Icons.close_rounded),
+                  label: const Text('Miss'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: locked ? null : () => _commit(const SafetyShot()),
+                  icon: const Icon(Icons.shield_outlined),
+                  label: const Text('Safety'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: locked ? null : _foul,
+                  icon: const Icon(Icons.gavel_rounded),
+                  label: const Text('Foul'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: locked
+                      ? null
+                      : () => _commit(const DeclareStalemate()),
+                  icon: const Icon(Icons.sync_alt_rounded),
+                  label: const Text('Stalemate'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: state.matchOver ? null : _concede,
+                  icon: const Icon(Icons.flag_outlined),
+                  label: const Text('Concede frame'),
+                ),
+              ],
+            ),
           const SizedBox(height: 8),
-          TextButton(
-            onPressed: () => setState(() => _details = !_details),
-            child: Text(_details ? 'Hide extra details' : 'Extra details'),
-          ),
-          if (_details) _Details(match: _match),
+          if (!_quickScoring)
+            TextButton(
+              onPressed: () => setState(() => _details = !_details),
+              child: Text(_details ? 'Hide extra details' : 'Extra details'),
+            ),
+          if (!_quickScoring && _details) _Details(match: _match),
         ],
       ),
     );
   }
 
   Future<void> _commit(SnookerAction action) async {
-    final result = await widget.repository.commit(_match, action);
-    if (!mounted) {
-      return;
+    if (_busy) return;
+    setState(() => _busy = true);
+    final elapsed = _recordsDoublesShotDuration(action)
+        ? _shotStopwatch.elapsedMilliseconds
+        : null;
+    try {
+      final result = await widget.repository.commit(
+        _match,
+        action,
+        shotDurationMs: elapsed,
+      );
+      if (!mounted) return;
+      if (result.match != null && _resetsDoublesShotTimer(action)) {
+        _shotStopwatch
+          ..reset()
+          ..start();
+        _shotElapsed = Duration.zero;
+      }
+      setState(() {
+        _match = result.match ?? _match;
+        _error = result.error;
+        _notice = result.notice;
+      });
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
+  }
+
+  void _toggleShotTimer() {
     setState(() {
-      _match = result.match ?? _match;
-      _error = result.error;
-      _notice = result.notice;
+      if (_shotStopwatch.isRunning) {
+        _shotStopwatch.stop();
+      } else {
+        _shotStopwatch.start();
+      }
+      _shotElapsed = _shotStopwatch.elapsed;
     });
   }
+
+  Future<void> _showDedicatedScoreboard() => Navigator.of(context).push<void>(
+    MaterialPageRoute<void>(
+      builder: (_) => DedicatedScoreboardScreen(
+        viewModel: ScoreboardMappers.doubles(_match),
+      ),
+    ),
+  );
 
   Future<void> _showMatchHistory() => showModalBottomSheet<void>(
     context: context,
@@ -303,7 +436,10 @@ class _LiveDoublesScreenState extends State<LiveDoublesScreen> {
     final shots = _match.events
         .where(
           (event) =>
-              !undone.contains(event.id) && _isPhysicalShot(event.action),
+              !event.isUndo &&
+              !undone.contains(event.id) &&
+              event.playerSlot != null &&
+              _isPhysicalShot(event.action),
         )
         .toList();
     return shots.length == 1 ? shots.single : null;
@@ -315,7 +451,10 @@ class _LiveDoublesScreenState extends State<LiveDoublesScreen> {
         if (event.undoesEventId != null) event.undoesEventId!,
     };
     return _match.events.any(
-      (event) => event.action is MarkBreakOff && !undone.contains(event.id),
+      (event) =>
+          !event.isUndo &&
+          event.action is MarkBreakOff &&
+          !undone.contains(event.id),
     );
   }
 
@@ -400,26 +539,152 @@ class _LiveDoublesScreenState extends State<LiveDoublesScreen> {
   }
 
   Future<void> _undo() async {
-    final result = await widget.repository.undo(_match);
-    if (!mounted) {
-      return;
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final result = await widget.repository.undo(_match);
+      if (!mounted) return;
+      setState(() {
+        _match = result.match ?? _match;
+        _error = result.error;
+        _notice = result.notice;
+      });
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
-    setState(() {
-      _match = result.match ?? _match;
-      _error = result.error;
-      _notice = result.notice;
-    });
   }
 
-  Future<void> _foul() async {
+  Future<void> _endQuickFrame() async {
+    final winner = await showDialog<int>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('End frame'),
+        content: const Text('Select the team that won this frame.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          for (final side in [0, 1])
+            FilledButton.tonal(
+              key: Key('doubles-quick-winner-$side'),
+              onPressed: () => Navigator.pop(context, side),
+              child: Text('${DoublesRotation.teamName(side)} wins'),
+            ),
+        ],
+      ),
+    );
+    if (winner == null || !mounted) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Confirm frame result'),
+        content: Text(
+          '${DoublesRotation.teamName(winner)} will be recorded as the frame winner.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Back'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Confirm result'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) await _commit(EndQuickFrame(winner));
+  }
+
+  Future<void> _foul({bool escapeAttempt = false}) async {
     final action = await showModalBottomSheet<DeclareFoul>(
       context: context,
-      builder: (context) => const _FoulSheet(),
+      isScrollControlled: true,
+      builder: (context) => SnookerFoulDecisionSheet(
+        frame: _asSnookerFrame(_match.state.frame),
+        initialKind: FoulKind.failedToHitBallOn,
+        escapeAttempt: escapeAttempt,
+      ),
     );
     if (action != null) {
       await _commit(action);
+      if (action.andMiss && mounted) {
+        await _commit(
+          const ResolveMiss(MissChoice.replaceAndStrikerPlaysAgain),
+        );
+      }
     }
   }
+
+  Future<void> _accidentalMovement() async {
+    final isFoul = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Accidental movement'),
+        content: const Text('Was the movement judged to be a foul?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('No foul'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Foul'),
+          ),
+        ],
+      ),
+    );
+    if (isFoul == false) {
+      await _commit(const AccidentalMovement(isFoul: false));
+    } else if (isFoul == true) {
+      if (!mounted) return;
+      final action = await showModalBottomSheet<DeclareFoul>(
+        context: context,
+        isScrollControlled: true,
+        builder: (context) => SnookerFoulDecisionSheet(
+          frame: _asSnookerFrame(_match.state.frame),
+          initialKind: FoulKind.touchingBall,
+        ),
+      );
+      if (action != null) {
+        await _commit(action);
+        if (action.andMiss && mounted) {
+          await _commit(
+            const ResolveMiss(MissChoice.replaceAndStrikerPlaysAgain),
+          );
+        }
+      }
+    }
+  }
+
+  FrameState _asSnookerFrame(DoublesFrame source) => FrameState(
+    reds: source.reds,
+    nextColourIndex: source.nextColourIndex,
+    coloursPhase: source.coloursPhase,
+    awaitingColour: source.awaitingColour,
+    respottedBlack: source.respottedBlack,
+    blackOnTable: source.blackOnTable,
+    striker: source.striker,
+    breaker: source.breaker,
+    scores: source.scores,
+    currentBreak: source.currentBreak,
+    frameHighestBreak: source.frameHighestBreak,
+    cueBallInHand: source.cueBallInHand,
+    touching: source.touching,
+    freeBall: source.freeBall,
+    nominated: source.nominated,
+    flukeArmed: source.flukeArmed,
+    snookerInPlay: source.snookerInPlay,
+    pending: source.pending,
+    frameOver: source.frameOver,
+    frameWinner: source.frameWinner,
+    endReason: source.endReason,
+    replaceFrom: null,
+    offenderSlot: source.offenderSlot,
+  );
 
   Future<void> _concede() async {
     final team = await showDialog<int>(
@@ -449,6 +714,57 @@ class _LiveDoublesScreenState extends State<LiveDoublesScreen> {
       await _commit(ConcedeFrame(slot: team));
     }
   }
+}
+
+bool _recordsDoublesShotDuration(SnookerAction action) => switch (action) {
+  PotBall() ||
+  PotMultipleReds() ||
+  SafetyShot() ||
+  MissedPot() ||
+  DeclareFoul() ||
+  AccidentalMovement() ||
+  RecordEscapeAttempt() => true,
+  MarkSnookerLaid() => true,
+  RecordQuickVisit(:final pottedBall) => pottedBall != null,
+  _ => false,
+};
+
+bool _resetsDoublesShotTimer(SnookerAction action) =>
+    _recordsDoublesShotDuration(action) ||
+    action is RecordQuickVisit ||
+    action is MarkSnookerLaid;
+
+class _DoublesShotTimer extends StatelessWidget {
+  const _DoublesShotTimer({
+    required this.elapsed,
+    required this.running,
+    required this.onToggle,
+  });
+
+  final Duration elapsed;
+  final bool running;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      child: Row(
+        children: [
+          ShotTimerDisplay(elapsed: elapsed),
+          const SizedBox(width: 11),
+          const Expanded(child: Text('Shot timer')),
+          IconButton(
+            tooltip: running ? 'Pause shot timing' : 'Resume shot timing',
+            onPressed: onToggle,
+            icon: Icon(
+              running ? Icons.pause_rounded : Icons.play_arrow_rounded,
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 class _TeamScore extends StatelessWidget {
@@ -735,120 +1051,6 @@ class _Decision extends StatelessWidget {
     return OutlinedButton(
       onPressed: () => onAction(action),
       child: Text(label),
-    );
-  }
-}
-
-class _FoulSheet extends StatelessWidget {
-  const _FoulSheet();
-
-  @override
-  Widget build(BuildContext context) {
-    Future<void> plain(
-      FoulKind kind, {
-      bool andMiss = false,
-      bool cueOff = false,
-    }) async {
-      Navigator.pop(
-        context,
-        DeclareFoul(kind: kind, andMiss: andMiss, cueBallOff: cueOff),
-      );
-    }
-
-    Future<void> withBall(
-      FoulKind kind, {
-      bool potted = false,
-      bool offTable = false,
-    }) async {
-      final ball = await showDialog<SnookerBall>(
-        context: context,
-        builder: (context) => SimpleDialog(
-          title: const Text('Which ball?'),
-          children: [
-            for (final ball in SnookerBall.values)
-              SimpleDialogOption(
-                onPressed: () => Navigator.pop(context, ball),
-                child: Text(ball.label),
-              ),
-          ],
-        ),
-      );
-      if (ball == null || !context.mounted) {
-        return;
-      }
-      Navigator.pop(
-        context,
-        DeclareFoul(
-          kind: kind,
-          ballInvolved: ball,
-          ballsPotted: potted ? [ball] : const [],
-          objectBallsOff: offTable ? [ball] : const [],
-        ),
-      );
-    }
-
-    return SafeArea(
-      child: ListView(
-        shrinkWrap: true,
-        children: [
-          ListTile(
-            title: const Text('Failed to hit ball on'),
-            onTap: () => plain(FoulKind.failedToHitBallOn),
-          ),
-          ListTile(
-            title: const Text('In-off'),
-            onTap: () => plain(FoulKind.inOff, cueOff: true),
-          ),
-          ListTile(
-            title: const Text('Foul and a miss'),
-            onTap: () => plain(FoulKind.failedToHitBallOn, andMiss: true),
-          ),
-          ListTile(
-            title: const Text('Wrong ball'),
-            onTap: () => withBall(FoulKind.wrongBall),
-          ),
-          ListTile(
-            title: const Text('Ball not on potted'),
-            onTap: () => withBall(FoulKind.ballNotOnPotted, potted: true),
-          ),
-          ListTile(
-            title: const Text('Ball off the table'),
-            onTap: () => withBall(FoulKind.ballOffTable, offTable: true),
-          ),
-          ListTile(
-            title: const Text('Cue ball off the table'),
-            onTap: () => plain(FoulKind.cueBallOffTable, cueOff: true),
-          ),
-          ListTile(
-            title: const Text('Push stroke'),
-            onTap: () => plain(FoulKind.pushStroke),
-          ),
-          ListTile(
-            title: const Text('Double hit'),
-            onTap: () => plain(FoulKind.doubleHit),
-          ),
-          ListTile(
-            title: const Text('Jump shot'),
-            onTap: () => plain(FoulKind.jumpShot),
-          ),
-          ListTile(
-            title: const Text('Both feet off the floor'),
-            onTap: () => plain(FoulKind.feetOffFloor),
-          ),
-          ListTile(
-            title: const Text('Ball not at rest'),
-            onTap: () => plain(FoulKind.ballNotAtRest),
-          ),
-          ListTile(
-            title: const Text('Touching ball moved'),
-            onTap: () => withBall(FoulKind.touchingBall),
-          ),
-          ListTile(
-            title: const Text('Played out of turn'),
-            onTap: () => plain(FoulKind.playedOutOfTurn),
-          ),
-        ],
-      ),
     );
   }
 }

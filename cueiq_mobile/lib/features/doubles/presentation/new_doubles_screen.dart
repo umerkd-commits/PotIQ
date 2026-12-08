@@ -1,7 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/potiq_colors.dart';
+import '../../player_profile/player_avatar.dart';
 import '../../authentication/auth_repository.dart';
+import '../../rulebook/domain/rulebook_content.dart';
+import '../../rulebook/presentation/rulebook_screen.dart';
 import '../../snooker/data/match_records.dart';
 import '../../snooker/data/match_repository.dart';
 import '../data/doubles_records.dart';
@@ -15,12 +18,14 @@ class NewDoublesScreen extends StatefulWidget {
     required this.mode,
     required this.doubles,
     required this.profiles,
+    this.hasPremiumAccess = false,
   });
 
   final PlayerAccount account;
   final DoublesMode mode;
   final DoublesRepository doubles;
   final MatchRepository profiles;
+  final bool hasPremiumAccess;
 
   static const startKey = Key('start-doubles-match');
 
@@ -31,6 +36,7 @@ class NewDoublesScreen extends StatefulWidget {
 class _NewDoublesScreenState extends State<NewDoublesScreen> {
   var _playing = true;
   var _bestOf = 3;
+  var _scoringMethod = DoublesScoringMethod.detailed;
   var _busy = false;
   String? _error;
   late List<_Pick> _picks;
@@ -45,7 +51,9 @@ class _NewDoublesScreenState extends State<NewDoublesScreen> {
       const _Pick.empty(),
       const _Pick.empty(),
     ];
-    _names = [for (final pick in _picks) TextEditingController(text: pick.name)];
+    _names = [
+      for (final pick in _picks) TextEditingController(text: pick.name),
+    ];
   }
 
   @override
@@ -60,7 +68,16 @@ class _NewDoublesScreenState extends State<NewDoublesScreen> {
   Widget build(BuildContext context) {
     const roles = ['A1', 'B1', 'A2', 'B2'];
     return Scaffold(
-      appBar: AppBar(title: Text(widget.mode.label)),
+      appBar: AppBar(
+        title: Text(widget.mode.label),
+        actions: [
+          RulebookAppBarAction(
+            mode: widget.mode == DoublesMode.v1
+                ? RulebookMode.doublesV1
+                : RulebookMode.doublesV2,
+          ),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
         children: [
@@ -70,18 +87,24 @@ class _NewDoublesScreenState extends State<NewDoublesScreen> {
                 : 'After every successful pot, that player’s teammate plays the next shot.',
           ),
           const SizedBox(height: 8),
-          const Text('Doubles results stay in their own history and do not affect Elo.'),
+          const Text(
+            'Doubles results stay in their own history and do not affect Elo.',
+          ),
           const SizedBox(height: 12),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('I am playing'),
-            subtitle: Text(_playing ? 'You are A1.' : 'You are the scorer only.'),
+            subtitle: Text(
+              _playing ? 'You are A1.' : 'You are the scorer only.',
+            ),
             value: _playing,
             onChanged: _busy
                 ? null
                 : (value) => setState(() {
                     _playing = value;
-                    _picks[0] = value ? _Pick.me(widget.account) : const _Pick.empty();
+                    _picks[0] = value
+                        ? _Pick.me(widget.account)
+                        : const _Pick.empty();
                     _names[0].text = _picks[0].name;
                   }),
           ),
@@ -92,14 +115,17 @@ class _NewDoublesScreenState extends State<NewDoublesScreen> {
               enabled: !_busy && !(index == 0 && _playing),
               controller: _names[index],
               decoration: InputDecoration(
-                labelText: '${DoublesRotation.teamName(DoublesRotation.teamOf(index))} ${roles[index]}',
+                labelText:
+                    '${DoublesRotation.teamName(DoublesRotation.teamOf(index))} ${roles[index]}',
               ),
               onChanged: (value) => _picks[index] = _picks[index].named(value),
             ),
             Align(
               alignment: Alignment.centerLeft,
               child: TextButton(
-                onPressed: _busy || (index == 0 && _playing) ? null : () => _search(index),
+                onPressed: _busy || (index == 0 && _playing)
+                    ? null
+                    : () => _search(index),
                 child: const Text('Find registered player'),
               ),
             ),
@@ -114,10 +140,53 @@ class _NewDoublesScreenState extends State<NewDoublesScreen> {
                 ChoiceChip(
                   label: Text('Best of $length'),
                   selected: _bestOf == length,
-                  onSelected: _busy ? null : (_) => setState(() => _bestOf = length),
+                  onSelected: _busy
+                      ? null
+                      : (_) => setState(() => _bestOf = length),
                 ),
             ],
           ),
+          const SizedBox(height: 14),
+          Text(
+            'Scoring method',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'Detailed scoring records each pot and its table transition.',
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            children: [
+              ChoiceChip(
+                key: const Key('doubles-scoring-detailed'),
+                label: const Text('Detailed'),
+                selected: _scoringMethod == DoublesScoringMethod.detailed,
+                onSelected: _busy
+                    ? null
+                    : (_) => setState(
+                        () => _scoringMethod = DoublesScoringMethod.detailed,
+                      ),
+              ),
+              ChoiceChip(
+                key: const Key('doubles-scoring-quick'),
+                label: const Text('Quick'),
+                selected: _scoringMethod == DoublesScoringMethod.quick,
+                onSelected: _busy
+                    ? null
+                    : (_) => setState(
+                        () => _scoringMethod = DoublesScoringMethod.quick,
+                      ),
+              ),
+            ],
+          ),
+          if (_scoringMethod == DoublesScoringMethod.quick) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Add numerical points directly to a selected team. Scores do not change player rotation; use the scoreboard controls to record team fouls and end each frame manually.',
+            ),
+          ],
           if (_error != null) ...[
             const SizedBox(height: 12),
             Text(_error!, style: const TextStyle(color: PotiqColors.danger)),
@@ -146,6 +215,7 @@ class _NewDoublesScreenState extends State<NewDoublesScreen> {
         name: selected.displayName,
         guest: false,
         userId: selected.id,
+        avatarId: selected.avatarId,
       );
       _names[index].text = selected.displayName;
     });
@@ -165,12 +235,18 @@ class _NewDoublesScreenState extends State<NewDoublesScreen> {
           displayName: name,
           isGuest: _picks[index].userId == null,
           userId: _picks[index].userId,
+          avatarId: _picks[index].avatarId,
         ),
       );
     }
-    final ids = players.map((player) => player.userId).whereType<String>().toList();
+    final ids = players
+        .map((player) => player.userId)
+        .whereType<String>()
+        .toList();
     if (ids.length != ids.toSet().length) {
-      setState(() => _error = 'Each registered player can only take one place.');
+      setState(
+        () => _error = 'Each registered player can only take one place.',
+      );
       return;
     }
     setState(() {
@@ -181,6 +257,7 @@ class _NewDoublesScreenState extends State<NewDoublesScreen> {
       final match = await widget.doubles.startMatch(
         createdBy: widget.account.id,
         mode: widget.mode,
+        scoringMethod: _scoringMethod,
         bestOf: _bestOf,
         players: players,
       );
@@ -200,21 +277,30 @@ class _NewDoublesScreenState extends State<NewDoublesScreen> {
 }
 
 class _Pick {
-  const _Pick({required this.name, required this.guest, this.userId});
+  const _Pick({
+    required this.name,
+    required this.guest,
+    this.userId,
+    this.avatarId = 'cue_01',
+  });
 
   const _Pick.empty() : this(name: '', guest: true);
 
   factory _Pick.me(PlayerAccount account) {
     return _Pick(
-      name: account.displayName.isEmpty ? account.username : account.displayName,
+      name: account.displayName.isEmpty
+          ? account.username
+          : account.displayName,
       guest: false,
       userId: account.id,
+      avatarId: account.avatarId,
     );
   }
 
   final String name;
   final bool guest;
   final String? userId;
+  final String avatarId;
 
   _Pick named(String value) => _Pick(name: value, guest: true);
 }
@@ -248,6 +334,7 @@ class _SearchDialogState extends State<_SearchDialog> {
             if (_error != null) Text(_error!),
             for (final player in _results)
               ListTile(
+                leading: PlayerAvatar(avatarId: player.avatarId, size: 38),
                 title: Text(player.displayName),
                 subtitle: Text(player.username),
                 onTap: () => Navigator.of(context).pop(player),
@@ -255,7 +342,12 @@ class _SearchDialogState extends State<_SearchDialog> {
           ],
         ),
       ),
-      actions: [TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Close'))],
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Close'),
+        ),
+      ],
     );
   }
 

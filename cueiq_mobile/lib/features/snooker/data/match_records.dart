@@ -11,12 +11,14 @@ class PlayerProfile {
     required this.displayName,
     required this.username,
     this.avatarUrl,
+    this.avatarId = 'cue_01',
   });
 
   final String id;
   final String displayName;
   final String username;
   final String? avatarUrl;
+  final String avatarId;
 }
 
 class MatchParticipant {
@@ -27,6 +29,7 @@ class MatchParticipant {
     this.userId,
     this.guestId,
     this.avatarUrl,
+    this.avatarId = 'cue_01',
   });
 
   final int slot;
@@ -35,6 +38,7 @@ class MatchParticipant {
   final String? userId;
   final String? guestId;
   final String? avatarUrl;
+  final String avatarId;
 
   bool get hasAccount => userId != null && !isGuest;
 
@@ -107,6 +111,16 @@ class SnookerMatch {
   String frameIdFor(int frameNumber) =>
       frameIds[frameNumber] ?? frameIds.values.last;
 
+  bool get usesQuickScoring =>
+      state.quickScoring ||
+      events.any(
+        (event) =>
+            event.action is QuickAddPoints ||
+            event.action is QuickFoul ||
+            event.action is EndQuickFrame ||
+            event.action is RecordQuickVisit,
+      );
+
   MatchParticipant player(int slot) =>
       players.firstWhere((item) => item.slot == slot);
 }
@@ -159,6 +173,44 @@ Map<String, Object?> actionToJson(SnookerAction action) {
       'type': 'break_off',
       'opening_event_id': openingEventId,
     },
+    MarkSnookerLaid() => {'type': 'snooker_laid'},
+    RecordEscapeAttempt(:final successful) => {
+      'type': 'escape_attempt',
+      'successful': successful,
+    },
+    RecordQuickVisit(
+      :final points,
+      :final tableState,
+      :final redsRemaining,
+      :final nextColourIndex,
+      :final pottedBall,
+    ) =>
+      {
+        'type': 'quick_visit',
+        'points': points,
+        'table_state': tableState.name,
+        'reds_remaining': redsRemaining,
+        'next_colour_index': nextColourIndex,
+        'potted_ball': pottedBall?.name,
+      },
+    SetQuickScoring(:final enabled) => {
+      'type': 'quick_scoring_mode',
+      'enabled': enabled,
+    },
+    QuickAddPoints(:final side, :final points) => {
+      'type': 'quick_add_points',
+      'side': side,
+      'points': points,
+    },
+    QuickFoul(:final offenderSide, :final points) => {
+      'type': 'quick_foul',
+      'offender_side': offenderSide,
+      'points': points,
+    },
+    EndQuickFrame(:final winnerSide) => {
+      'type': 'quick_end_frame',
+      'winner_side': winnerSide,
+    },
     SafetyShot() => {'type': 'safety'},
     MissedPot() => {'type': 'miss'},
     DeclareFoul(
@@ -168,6 +220,10 @@ Map<String, Object?> actionToJson(SnookerAction action) {
       :final objectBallsOff,
       :final ballsPotted,
       :final andMiss,
+      :final automaticPenalty,
+      :final confirmedPenalty,
+      :final freeBallTaken,
+      :final escapeAttempt,
     ) =>
       {
         'type': andMiss ? 'foul_and_miss' : 'foul',
@@ -177,6 +233,10 @@ Map<String, Object?> actionToJson(SnookerAction action) {
         'object_balls_off': objectBallsOff.map((ball) => ball.name).toList(),
         'balls_potted': ballsPotted.map((ball) => ball.name).toList(),
         'and_miss': andMiss,
+        'automatic_penalty': automaticPenalty,
+        'confirmed_penalty': confirmedPenalty,
+        'free_ball_taken': freeBallTaken,
+        'escape_attempt': escapeAttempt,
       },
     ResolveMiss(:final choice) => {
       'type': 'miss_resolution',
@@ -229,6 +289,31 @@ SnookerAction actionFromJson(Map<String, Object?> json) {
     ]),
     'fluke_marker' => SetFlukeMarker(json['enabled'] == true),
     'break_off' => MarkBreakOff(json['opening_event_id']! as String),
+    'snooker_laid' => const MarkSnookerLaid(),
+    'escape_attempt' => RecordEscapeAttempt(
+      successful: json['successful'] == true,
+    ),
+    'quick_visit' => RecordQuickVisit(
+      points: json['points'] as int,
+      tableState: QuickVisitTableState.values.firstWhere(
+        (value) => value.name == json['table_state'],
+      ),
+      redsRemaining: json['reds_remaining'] as int?,
+      nextColourIndex: json['next_colour_index'] as int?,
+      pottedBall: json['potted_ball'] == null
+          ? null
+          : ballOf(json['potted_ball']),
+    ),
+    'quick_scoring_mode' => SetQuickScoring(json['enabled'] == true),
+    'quick_add_points' => QuickAddPoints(
+      side: json['side'] as int,
+      points: json['points'] as int,
+    ),
+    'quick_foul' => QuickFoul(
+      offenderSide: json['offender_side'] as int,
+      points: json['points'] as int,
+    ),
+    'quick_end_frame' => EndQuickFrame(json['winner_side'] as int),
     'safety' => const SafetyShot(),
     'miss' => const MissedPot(),
     'foul' || 'foul_and_miss' => DeclareFoul(
@@ -240,6 +325,10 @@ SnookerAction actionFromJson(Map<String, Object?> json) {
       objectBallsOff: ballsOf(json['object_balls_off']),
       ballsPotted: ballsOf(json['balls_potted']),
       andMiss: json['and_miss'] == true || type == 'foul_and_miss',
+      automaticPenalty: json['automatic_penalty'] as int?,
+      confirmedPenalty: json['confirmed_penalty'] as int?,
+      freeBallTaken: json['free_ball_taken'] as bool?,
+      escapeAttempt: json['escape_attempt'] == true,
     ),
     'miss_resolution' => ResolveMiss(
       MissChoice.values.firstWhere((choice) => choice.name == json['choice']),
@@ -289,10 +378,29 @@ String describeAction(SnookerAction action) {
     SetFlukeMarker(:final enabled) =>
       enabled ? 'Fluke marker armed' : 'Fluke marker cleared',
     MarkBreakOff() => 'Opening break-off marked',
+    MarkSnookerLaid() => 'Snooker laid',
+    RecordEscapeAttempt(:final successful) =>
+      successful ? 'Snooker escape successful' : 'Snooker escape failed',
+    RecordQuickVisit(:final points, :final tableState, :final pottedBall) =>
+      pottedBall == null
+          ? 'Quick visit · $points points · ${tableState.name}'
+          : 'Quick pot · ${pottedBall.label} · $points points',
+    SetQuickScoring(:final enabled) =>
+      enabled ? 'Quick Scoring enabled' : 'Detailed scoring enabled',
+    QuickAddPoints(:final side, :final points) =>
+      'Added $points points to Player ${side + 1}',
+    QuickFoul(:final offenderSide, :final points) =>
+      'Foul by Player ${offenderSide + 1} · $points awarded to Player ${2 - offenderSide}',
+    EndQuickFrame(:final winnerSide) =>
+      'Quick Scoring frame · Player ${winnerSide + 1} wins',
     SafetyShot() => 'Safety',
     MissedPot() => 'Missed pot',
-    DeclareFoul(:final kind, :final andMiss) =>
-      andMiss ? 'Foul and a miss' : 'Foul (${_foulLabel(kind)})',
+    DeclareFoul(:final kind, :final andMiss, :final escapeAttempt) =>
+      escapeAttempt
+          ? 'Failed escape · foul (${_foulLabel(kind)})'
+          : andMiss
+          ? 'Foul and a miss'
+          : 'Foul (${_foulLabel(kind)})',
     ResolveMiss(:final choice) => switch (choice) {
       MissChoice.opponentPlaysLie => 'Opponent plays the balls as they lie',
       MissChoice.strikerPlaysAgain => 'Striker plays again',
@@ -334,6 +442,12 @@ String _foulLabel(FoulKind kind) {
 class MatchBook {
   const MatchBook._();
 
+  /// Standard Snooker uses an odd positive frame target. The persisted
+  /// `smallint` schema sets the practical upper bound.
+  static const maximumBestOf = 32767;
+  static bool validStandardBestOf(int value) =>
+      value > 0 && value <= maximumBestOf && value.isOdd;
+
   static SnookerMatch start({
     required String id,
     required String createdBy,
@@ -342,8 +456,10 @@ class MatchBook {
     required String frameId,
     required DateTime startedAt,
   }) {
-    if (bestOf != 1 && bestOf != 3 && bestOf != 5 && bestOf != 7) {
-      throw ArgumentError('Best of must be 1, 3, 5, or 7.');
+    if (!validStandardBestOf(bestOf)) {
+      throw ArgumentError(
+        'Best of must be a positive odd number up to $maximumBestOf.',
+      );
     }
     if (players.length != 2) {
       throw ArgumentError('A snooker singles match needs two players.');
@@ -384,9 +500,13 @@ class MatchBook {
         ? match.events
               .firstWhere((event) => event.id == recordedAction.openingEventId)
               .playerSlot!
+        : recordedAction is QuickAddPoints
+        ? recordedAction.side
         : striker;
     final participant = match.player(eventPlayerSlot);
-    final points = _points(before, nextState, recordedAction);
+    final points = recordedAction is EndQuickFrame
+        ? (points: 0, slot: null)
+        : _points(before, nextState, recordedAction);
     final event = StoredEvent(
       id: newEntityId(),
       matchId: match.id,
@@ -499,7 +619,9 @@ class MatchBook {
         action is SafetyShot ||
         action is MissedPot ||
         action is DeclareFoul ||
-        action is AccidentalMovement;
+        action is AccidentalMovement ||
+        action is MarkSnookerLaid ||
+        action is RecordEscapeAttempt;
   }
 
   static SnookerAction _annotateFluke(FrameState frame, SnookerAction action) {
@@ -542,6 +664,7 @@ class MatchBook {
   static bool _isPhysicalShot(SnookerAction action) =>
       action is PotBall ||
       action is PotMultipleReds ||
+      action is RecordQuickVisit ||
       action is SafetyShot ||
       action is MissedPot ||
       action is DeclareFoul ||

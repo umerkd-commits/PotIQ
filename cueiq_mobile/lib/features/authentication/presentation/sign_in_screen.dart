@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../auth_repository.dart';
 import '../auth_validators.dart';
+import 'password_recovery_screen.dart';
 import 'register_screen.dart';
 
 class SignInScreen extends StatefulWidget {
@@ -15,6 +16,7 @@ class SignInScreen extends StatefulWidget {
   static const passwordKey = Key('sign-in-password');
   static const submitKey = Key('sign-in-submit');
   static const createAccountKey = Key('sign-in-create-account');
+  static const recoverPasswordKey = Key('sign-in-recover-password');
 
   @override
   State<SignInScreen> createState() => _SignInScreenState();
@@ -124,6 +126,19 @@ class _SignInScreenState extends State<SignInScreen> {
               ),
             ),
             const SizedBox(height: 12),
+            TextButton(
+              key: SignInScreen.recoverPasswordKey,
+              onPressed: _submitting
+                  ? null
+                  : () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => PasswordRecoveryScreen(
+                          repository: widget.repository,
+                        ),
+                      ),
+                    ),
+              child: const Text('Forgot password?'),
+            ),
             TextButton(
               key: SignInScreen.createAccountKey,
               onPressed: _submitting

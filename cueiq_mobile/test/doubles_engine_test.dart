@@ -7,6 +7,83 @@ import 'package:cueiq_mobile/features/snooker/domain/snooker_ball.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test(
+    'Quick scoring uses completed visits in V1 and per-pot attribution in V2',
+    () {
+      final v1Quick = const RecordQuickVisit(
+        points: 20,
+        tableState: QuickVisitTableState.redsRemain,
+        redsRemaining: 10,
+      );
+      final v1 = DoublesV1Engine.apply(
+        DoublesMatch.start(mode: DoublesMode.v1, bestOf: 1),
+        v1Quick,
+      );
+      final v2Start = DoublesMatch.start(mode: DoublesMode.v2, bestOf: 1);
+      final v2Quick = DoublesTable.quickPotAction(
+        v2Start.frame,
+        SnookerBall.red,
+      );
+      final v2 = DoublesV2Engine.apply(v2Start, v2Quick);
+      expect(v1, isA<DoublesApplyOk>());
+      expect(v2, isA<DoublesApplyOk>());
+      final v2After = (v2 as DoublesApplyOk).state;
+      expect(v2After.frame.striker, 2);
+      expect(v2After.frame.reds, 14);
+      expect(v2After.frame.awaitingColour, isTrue);
+      expect(v2After.contributions, [1, 0, 0, 0]);
+      final falseBallAcknowledgement = DoublesV2Engine.apply(
+        v2Start,
+        const RecordQuickVisit(
+          points: 1,
+          pottedBall: SnookerBall.yellow,
+          tableState: QuickVisitTableState.redsAwaitColour,
+          redsRemaining: 14,
+        ),
+      );
+      expect(falseBallAcknowledgement, isA<DoublesApplyRejected>());
+    },
+  );
+
+  test(
+    'final colour clearance advances on the first pot in both doubles modes',
+    () {
+      for (final mode in [DoublesMode.v1, DoublesMode.v2]) {
+        var state = DoublesMatch.start(mode: mode, bestOf: 1);
+        DoublesMatch apply(SnookerAction action) => ok(
+          mode == DoublesMode.v1
+              ? DoublesV1Engine.apply(state, action)
+              : DoublesV2Engine.apply(state, action),
+        );
+
+        for (var red = 0; red < 15; red++) {
+          state = apply(const PotBall(SnookerBall.red));
+          state = apply(const PotBall(SnookerBall.yellow));
+        }
+        for (var index = 0; index < colourSequence.length; index++) {
+          final ball = colourSequence[index];
+          expect(state.frame.nextColourIndex, index);
+          expect(DoublesTable.ballOnLabel(state.frame), ball.label);
+          final before = state.frame.scores[0] + state.frame.scores[1];
+
+          state = apply(PotBall(ball));
+
+          expect(
+            state.frame.scores[0] + state.frame.scores[1] - before,
+            ball.points,
+          );
+          if (index < colourSequence.length - 1) {
+            expect(state.frame.nextColourIndex, index + 1);
+            expect(
+              DoublesTable.ballOnLabel(state.frame),
+              colourSequence[index + 1].label,
+            );
+          }
+        }
+      }
+    },
+  );
+
   test('V1 visits follow A1, B1, A2, B2 and a player keeps a break', () {
     var state = DoublesMatch.start(mode: DoublesMode.v1, bestOf: 5);
     state = ok(DoublesV1Engine.apply(state, const PotBall(SnookerBall.red)));
@@ -31,6 +108,70 @@ void main() {
     state = ok(DoublesV1Engine.apply(state, const MissedPot()));
     expect(state.frame.striker, 0);
   });
+
+  test(
+    'tactical actions rotate a Doubles visit and escape foul scores once',
+    () {
+      final v1Start = DoublesMatch.start(mode: DoublesMode.v1, bestOf: 1);
+      final laidV1 = ok(
+        DoublesV1Engine.apply(v1Start, const MarkSnookerLaid()),
+      );
+      expect(laidV1.frame.striker, 1);
+      expect(laidV1.frame.snookerInPlay, isTrue);
+      final armedV1 = ok(
+        DoublesV1Engine.apply(laidV1, const SetFlukeMarker(true)),
+      );
+      final escapedV1 = ok(
+        DoublesV1Engine.apply(
+          armedV1,
+          const RecordEscapeAttempt(successful: true),
+        ),
+      );
+      expect(escapedV1.frame.striker, 2);
+      expect(escapedV1.frame.snookerInPlay, isFalse);
+      expect(escapedV1.frame.flukeArmed, isFalse);
+
+      final pottedWhileSnookeredV1 = ok(
+        DoublesV1Engine.apply(laidV1, const PotBall(SnookerBall.red)),
+      );
+      expect(pottedWhileSnookeredV1.frame.striker, 1);
+      expect(pottedWhileSnookeredV1.frame.snookerInPlay, isFalse);
+      expect(pottedWhileSnookeredV1.frame.awaitingColour, isTrue);
+
+      final v2Start = DoublesMatch.start(mode: DoublesMode.v2, bestOf: 1);
+      final laidV2 = ok(
+        DoublesV2Engine.apply(v2Start, const MarkSnookerLaid()),
+      );
+      final pottedWhileSnookeredV2 = ok(
+        DoublesV2Engine.apply(laidV2, const PotBall(SnookerBall.red)),
+      );
+      expect(pottedWhileSnookeredV2.frame.striker, 3);
+      expect(pottedWhileSnookeredV2.frame.snookerInPlay, isFalse);
+      expect(pottedWhileSnookeredV2.frame.awaitingColour, isTrue);
+      final failedV2 = ok(
+        DoublesV2Engine.apply(
+          laidV2,
+          const DeclareFoul(
+            kind: FoulKind.failedToHitBallOn,
+            escapeAttempt: true,
+          ),
+        ),
+      );
+      expect(failedV2.frame.scores, [4, 0]);
+      expect(failedV2.frame.striker, 2);
+      expect(failedV2.frame.snookerInPlay, isTrue);
+      expect(
+        DoublesV2Engine.apply(
+          v2Start,
+          const DeclareFoul(
+            kind: FoulKind.failedToHitBallOn,
+            escapeAttempt: true,
+          ),
+        ),
+        isA<DoublesApplyRejected>(),
+      );
+    },
+  );
 
   test(
     'slots 0 and 2 score for Team A, and slots 1 and 3 score for Team B',
